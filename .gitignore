@@ -17,3 +17,17 @@
 .vscode/
 .idea/
 .DS_Store
+# Respaldos locales, no van al repo
+Respaldo_antes_de_terminar/
+Assets/_Recovery/
+Assets/_Recovery.meta
+
+# Archivos locales de Unity y del editor
+.utmp/
+ProfilerCaptures/
+.plastic/
+ignore.conf
+*.slnx
+
+# Documentos de la escuela, no van al repo
+Archivos Word y Exel/
