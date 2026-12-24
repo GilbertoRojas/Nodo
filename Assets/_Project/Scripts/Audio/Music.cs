@@ -12,7 +12,7 @@ public class Music : MonoBehaviour
     string current = "";
     float duck = 1f, duckTarget = 1f;
     float open = 1f, openTarget = 1f;
-    float mixA, mixB;
+    float mixA, mixB, check;
 
     void Awake()
     {
@@ -66,6 +66,14 @@ public class Music : MonoBehaviour
         float v = MasterVolume * duck * Mathf.Lerp(0.55f, 1f, open);
         a.volume = v * Mathf.Sqrt(mixA);
         b.volume = v * Mathf.Sqrt(mixB);
+        // al conectar unos audífonos Unity detiene todo lo que suena: la pista que toca se vuelve a prender
+        check += dt;
+        if (check > 1f)
+        {
+            check = 0f;
+            AudioSource now = useA ? a : b;
+            if (any && now.clip != null && !now.isPlaying) now.Play();
+        }
         if (mixA <= 0f && a.isPlaying) a.Stop();
         if (mixB <= 0f && b.isPlaying) b.Stop();
         // el filtro se mueve en escala logarítmica, que es como oímos

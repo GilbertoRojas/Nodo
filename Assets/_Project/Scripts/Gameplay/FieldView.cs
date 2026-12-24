@@ -38,16 +38,21 @@ public class FieldView : MonoBehaviour
         return f;
     }
 
+    static Mesh square;
+
     // Un cuadrado de 1 x 1 con el material dado. Lo usan también el contorno y las crestas.
     public static Transform QuadFor(Transform parent, Material m, int order)
     {
         var go = new GameObject("Lienzo");
         go.transform.SetParent(parent, false);
-        var mesh = new Mesh { name = "Lienzo" };
-        mesh.vertices = new[] { new Vector3(-0.5f, -0.5f), new Vector3(0.5f, -0.5f), new Vector3(0.5f, 0.5f), new Vector3(-0.5f, 0.5f) };
-        mesh.triangles = new[] { 0, 2, 1, 0, 3, 2 };
-        mesh.bounds = new Bounds(Vector3.zero, new Vector3(100f, 100f, 10f));
-        go.AddComponent<MeshFilter>().sharedMesh = mesh;
+        if (square == null)
+        {
+            square = new Mesh { name = "Lienzo" };
+            square.vertices = new[] { new Vector3(-0.5f, -0.5f), new Vector3(0.5f, -0.5f), new Vector3(0.5f, 0.5f), new Vector3(-0.5f, 0.5f) };
+            square.triangles = new[] { 0, 2, 1, 0, 3, 2 };
+            square.bounds = new Bounds(Vector3.zero, new Vector3(100f, 100f, 10f));
+        }
+        go.AddComponent<MeshFilter>().sharedMesh = square;
         var r = go.AddComponent<MeshRenderer>();
         r.sharedMaterial = m;
         r.sortingOrder = order;

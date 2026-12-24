@@ -45,7 +45,7 @@ def portada(S, P):
 
 CAPTURAS = [
     ("El camino lo haces tú", "FFC857"), ("Mueve, afina y desfasa", "7CF0C8"), ("Los ecos te oyen", "FF7A59"), ("Todo tiene su reflejo", "C6F26A"),
-    ("Memoriza y camina a oscuras", "FFD682"), ("Corre de la ola", "8BD3FF"), ("Calla al núcleo", "FF8FB1"), ("Arma tu propio Sil", "B79CFF")]
+    ("Memoriza y camina a oscuras", "FFD682"), ("Aguanta la marea", "8BD3FF"), ("Calla al núcleo", "FF8FB1"), ("Arma tu propio Sil", "B79CFF")]
 
 def captura(img, texto, color):
     """La captura entera, enmarcada, con un título corto arriba."""

@@ -21,6 +21,7 @@ public class GameHud : MonoBehaviour
     TutorialHand hand;
 
     public RectTransform TuningParent { get { return layer; } }
+    public bool SummaryOpen { get { return summary != null; } }
 
     public static GameHud Create(GameController g, RectTransform ui)
     {
@@ -221,7 +222,7 @@ public class GameHud : MonoBehaviour
         UIKit.Fit(h, 18);
         UIKit.BigButton(p.transform, "Continuar", 42, UIKit.Mint, () => game.SetPaused(false), UIKit.Top, new Vector2(0f, -300f), new Vector2(560f, 116f), "ic_jugar");
         UIKit.BigButton(p.transform, "Reiniciar", 36, UIKit.PanelLight, () => { game.SetPaused(false); game.Restart(true); }, UIKit.Top, new Vector2(0f, -426f), new Vector2(560f, 104f), "ic_reiniciar");
-        UIKit.BigButton(p.transform, "Niveles", 36, UIKit.PanelLight, () => game.App.ShowLevels(), UIKit.Top, new Vector2(0f, -542f), new Vector2(560f, 104f), "ic_historia");
+        UIKit.BigButton(p.transform, "Niveles", 36, UIKit.PanelLight, () => game.App.ShowLevels(game.Index / Levels.PerChapter), UIKit.Top, new Vector2(0f, -542f), new Vector2(560f, 104f), "ic_historia");
         UIKit.BigButton(p.transform, "Menú", 36, UIKit.PanelLight, () => game.App.ShowMenu(), UIKit.Top, new Vector2(0f, -658f), new Vector2(560f, 104f), "ic_casa");
         UIKit.Enter((RectTransform)p.transform.parent);
         if (Sfx.I != null) Sfx.I.Panel();

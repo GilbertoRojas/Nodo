@@ -8,7 +8,7 @@ using Nodo.Core;
 [Serializable]
 public class SaveData
 {
-    public int version = 3;
+    public int version = 4;
     public int unlocked = 1;                    // niveles abiertos
     public float[] bestTime = new float[16];    // 0 significa sin tiempo
     public bool[] clean = new bool[16];         // pasado sin reiniciar
@@ -50,24 +50,17 @@ public static class SaveSystem
 
     static string FilePath { get { return Path.Combine(Application.persistentDataPath, "nodo_save.json"); } }
 
+    // Si el archivo falta o está dañado se usa la copia, y si tampoco sirve se empieza de cero.
     public static void Load()
     {
-        data = new SaveData();
-        try
-        {
-            if (File.Exists(FilePath))
-            {
-                string json = File.ReadAllText(FilePath);
-                SaveData d = JsonUtility.FromJson<SaveData>(json);
-                if (d != null) data = d;
-            }
-        }
-        catch (Exception e)
-        {
-            Debug.LogWarning("Nodo: no se pudo leer el guardado, empiezo de cero. " + e.Message);
-            data = new SaveData();
-        }
+        data = Read(FilePath) ?? Read(FilePath + ".bak") ?? new SaveData();
         Sanitize(data);
+    }
+
+    static SaveData Read(string path)
+    {
+        try { return File.Exists(path) ? JsonUtility.FromJson<SaveData>(File.ReadAllText(path)) : null; }
+        catch (Exception e) { Debug.LogWarning("Nodo: no se pudo leer " + Path.GetFileName(path) + ". " + e.Message); return null; }
     }
 
     // Si el archivo es de una versión vieja o está incompleto, se acomoda sin perder el avance.
@@ -82,14 +75,19 @@ public static class SaveSystem
         d.owned = Fit(d.owned, Catalog.Categories);
         d.worn = Fit(d.worn, Catalog.Categories);
         if (d.dailyLast == null) d.dailyLast = "";
-        if (d.version < 3)
+        if (d.version < 4)
         {
-            // viene de la versión 1: se le dan las chispas que ya se había ganado y sus niveles abiertos
+            // viene de una versión anterior: conserva sus niveles y sellos, recibe las chispas que ya se había ganado
+            // y lo que antes no existía (historia, Taller y opciones) empieza de fábrica
             int seals = 0, clears = 0;
             for (int i = 0; i < LevelCount; i++) { seals += Seals.Count(d.seals[i]); if (d.cleared[i]) clears++; }
             d.sparks = Rewards.FromProgress(seals, clears);
-            d.musicVolume = 0.7f; d.soundVolume = 0.8f; d.vibration = true; d.slowAssist = true;
-            d.version = 3;
+            d.owned = new int[Catalog.Categories];
+            d.worn = new int[Catalog.Categories];
+            d.bodyColor = d.antennaColor = d.echoColor = 0;
+            d.musicVolume = 0.7f; d.soundVolume = 0.8f; d.vibration = true; d.slowAssist = true; d.lessEffects = false;
+            d.introSeen = d.middleSeen = d.endingSeen = false;
+            d.version = 4;
         }
         for (int i = 0; i < LevelCount; i++) if (d.cleared[i]) d.unlocked = Mathf.Max(d.unlocked, i + 2);
         d.unlocked = Mathf.Clamp(d.unlocked, 1, LevelCount);
@@ -114,11 +112,26 @@ public static class SaveSystem
         return b;
     }
 
+    // Se escribe aparte y al final se cambia por el bueno: si el celular se apaga a la mitad, queda la copia anterior.
     public static void Save()
     {
-        try { File.WriteAllText(FilePath, JsonUtility.ToJson(Data)); }
+        pending = -1f;
+        try
+        {
+            File.WriteAllText(FilePath + ".tmp", JsonUtility.ToJson(Data));
+            if (File.Exists(FilePath)) { File.Copy(FilePath, FilePath + ".bak", true); File.Delete(FilePath); }
+            File.Move(FilePath + ".tmp", FilePath);
+        }
         catch (Exception e) { Debug.LogWarning("Nodo: no se pudo guardar. " + e.Message); }
     }
+
+    // Para lo que cambia muchas veces seguidas, como un volumen: se guarda medio segundo después del último cambio.
+    static float pending = -1f;
+    public static void SaveSoon() { pending = 0.5f; }
+    public static void Flush() { if (pending >= 0f) Save(); }
+    public static void Tick(float dt) { if (pending >= 0f && (pending -= dt) < 0f) Save(); }
+
+    public static void DeleteFiles() { foreach (string end in new[] { "", ".bak", ".tmp" }) File.Delete(FilePath + end); }
 
     // ===== Historia =====
 
@@ -222,6 +235,7 @@ public static class SaveSystem
             lessEffects = o.lessEffects, slowAssist = o.slowAssist, leftHanded = o.leftHanded
         };
         Sanitize(data);
+        DeleteFiles();
         Save();
     }
 }

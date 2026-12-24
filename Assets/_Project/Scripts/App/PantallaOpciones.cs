@@ -51,7 +51,7 @@ public partial class NodoApp
         UIKit.Icon(row.transform, icon, UIKit.Mint, UIKit.Left, new Vector2(52f, 0f), 48f);
         UIKit.Label(row.transform, text, 28, UIKit.Bone, TextAnchor.MiddleLeft, UIKit.Left, new Vector2(194f, 0f), new Vector2(200f, 60f));
         Text n = UIKit.Strong(row.transform, Mathf.RoundToInt(value * 100f).ToString(), 32, UIKit.Bone, TextAnchor.MiddleCenter, UIKit.Right, new Vector2(-58f, 0f), new Vector2(90f, 50f));
-        UIKit.Slider(row.transform, value, v => { set(v); n.text = Mathf.RoundToInt(v * 100f).ToString(); SaveSystem.Save(); }, UIKit.Left, new Vector2(520f, 0f), 440f);
+        UIKit.Slider(row.transform, value, v => { set(v); n.text = Mathf.RoundToInt(v * 100f).ToString(); SaveSystem.SaveSoon(); }, UIKit.Left, new Vector2(520f, 0f), 440f);
     }
 
     void Controls(bool touch, Vector2 pos)

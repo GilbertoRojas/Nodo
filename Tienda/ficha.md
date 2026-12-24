@@ -68,6 +68,8 @@ Las mismas capturas sirven para tabletas.
 | Seguridad de los datos: ¿recopila o comparte datos? | No |
 | ¿Es app de noticias, salud, finanzas o gobierno? | No |
 
+La respuesta de seguridad de los datos es "No" porque el juego no manda nada y porque el menú Nodo apaga el diagnóstico de Unity, que viene prendido en los proyectos nuevos y sí manda datos. Si lo prendes en **Project Settings > Diagnostics**, esa respuesta cambia a "Sí" y hay que corregir la política de privacidad.
+
 ### Clasificación de contenido
 
 Elige la categoría **Juego** y contesta con la verdad:

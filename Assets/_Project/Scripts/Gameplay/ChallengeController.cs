@@ -185,7 +185,7 @@ public class ChallengeController : MonoBehaviour
     void ShowWin()
     {
         bool fast = tracker.AttemptTime <= 90f, master = tracker.Adjustments <= challenge.Par + 2 && hints == 0;
-        string line = UIKit.Seconds(tracker.AttemptTime) + "   ·   " + tracker.Adjustments + " ajustes (meta " + challenge.Par + ")";
+        string line = UIKit.Seconds(tracker.AttemptTime) + "   ·   " + tracker.Adjustments + (tracker.Adjustments == 1 ? " ajuste" : " ajustes") + " (meta " + challenge.Par + ")";
         if (daily) { int n = SaveSystem.CurrentStreak(); line += "\nRacha de " + n + (n == 1 ? " día" : " días") + ". Mañana hay otro."; }
         ChallengeDifficulty d = challenge.Difficulty;
         app.ShowResult(ui, daily ? "¡Reto del día resuelto!" : "¡Copiaste la onda!", new[] { "Resuelto", "Rápido", "Plan maestro" }, new[] { true, fast, master }, line, earned,

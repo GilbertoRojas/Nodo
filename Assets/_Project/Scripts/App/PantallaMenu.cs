@@ -68,8 +68,9 @@ public partial class NodoApp
         Text tag = UIKit.Shade(UIKit.Strong(ui, "Prueba tus reflejos, planeación, flexibilidad y memoria.", 32, UIKit.Bone, TextAnchor.MiddleLeft, UIKit.TopLeft, new Vector2(620f, -362f), new Vector2(1000f, 50f)));
         UIKit.Slide(tag.rectTransform, new Vector2(-120f, 0f), 0.06f);
 
-        bool all = SaveSystem.ClearedCount() >= Levels.Count, fresh = SaveSystem.ClearedCount() == 0;
-        Button play = UIKit.BigButton(ui, all ? "Jugar" : fresh ? "Jugar" : "Continuar", 66, UIKit.Mint, () => { if (all) ShowLevels(); else PlayStory(next, false); },
+        bool all = SaveSystem.ClearedCount() >= Levels.Count, fresh = SaveSystem.ClearedCount() == 0, ending = all && !d.endingSeen;
+        Button play = UIKit.BigButton(ui, ending ? "Ver el final" : all || fresh ? "Jugar" : "Continuar", ending ? 58 : 66, UIKit.Mint,
+                                      () => { if (ending) Go(ShowEnding); else if (all) ShowLevels(); else StartLevel(next, false); },
                                       UIKit.TopLeft, new Vector2(470f, -510f), new Vector2(720f, 168f), "ic_jugar");
         UIKit.Slide((RectTransform)play.transform, new Vector2(-160f, 0f), 0.10f);
         string sub = all ? "¡Historia completa! Sellos " + SaveSystem.SealCount() + " de " + Levels.Count * 3 : "Nivel " + (next + 1) + " · " + Levels.All[next].Title;
@@ -100,6 +101,6 @@ public partial class NodoApp
         }
         UIKit.SparkChip(ui, UIKit.TopRight, new Vector2(-130f, -62f), ShowWorkshop);
         if (!IsTouch) UIKit.RoundButton(ui, "ic_salir", UIKit.Alpha(UIKit.Panel, 0.92f), UIKit.Bone, Quit, UIKit.BottomRight, new Vector2(-72f, 70f), 88f);
-        back = null;
+        back = () => Confirm("¿Quieres salir de Nodo?", "Salir", Quit);
     }
 }

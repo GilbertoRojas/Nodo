@@ -168,7 +168,6 @@ public class TideController : MonoBehaviour
     void Update()
     {
         float real = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
-        if (Input.GetKeyDown(KeyCode.Escape) && !dead) SetPaused(!paused);
         float dt = paused || dead ? 0f : real;
         clock += dt;
         time += dt;
@@ -256,6 +255,9 @@ public class TideController : MonoBehaviour
         string line = (record && score > 0 ? "¡Nuevo récord!" : "Tu récord: " + d.tideBest) + "   ·   ola " + (wave + 1) + "   ·   " + UIKit.Seconds(time);
         app.ShowResult(ui, score == 1 ? "1 chispa" : score + " chispas", new[] { "5 chispas", "15 chispas", "30 chispas" }, new[] { score >= 5, score >= 15, score >= 30 }, line, earned, "Otra vez", () => app.PlayTide(), () => app.ShowModes());
     }
+
+    // El botón de atrás del celular o Esc.
+    public void Back() { if (finished) app.ShowModes(); else SetPaused(!paused); }
 
     void SetPaused(bool on)
     {

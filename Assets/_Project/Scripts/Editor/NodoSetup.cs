@@ -75,24 +75,23 @@ public static class NodoSetup
         }
     }
 
-    // Ajustes que Unity no ofrece por código: entrada clásica ("Both" da advertencias en Android)
-    // y nada de estadísticas, porque el juego promete no mandar datos.
+    // Ajustes que Unity no ofrece por código: la entrada clásica ("Both" da advertencias en Android) y apagar
+    // las estadísticas y el diagnóstico del motor, que vienen prendidos. El juego promete no mandar datos.
     static void HiddenSettings()
     {
-        Object ps = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset").FirstOrDefault();
-        if (ps == null) return;
-        var so = new SerializedObject(ps);
-        Set(so, "activeInputHandler", 0);
-        Set(so, "submitAnalytics", 0);
-        so.ApplyModifiedPropertiesWithoutUndo();
+        Set("ProjectSettings", "activeInputHandler", 0);
+        Set("ProjectSettings", "submitAnalytics", 0);
+        Set("UnityConnectSettings", "InsightsSettings.m_EngineDiagnosticsEnabled", 0);
     }
 
-    static void Set(SerializedObject so, string name, int value)
+    static void Set(string file, string name, int value)
     {
-        SerializedProperty p = so.FindProperty(name);
-        if (p == null) return;
+        Object asset = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/" + file + ".asset").FirstOrDefault();
+        SerializedProperty p = asset == null ? null : new SerializedObject(asset).FindProperty(name);
+        if (p == null) { Debug.LogWarning("Nodo: no encontré el ajuste " + name + " en " + file + ". Revísalo en Project Settings."); return; }
         if (p.propertyType == SerializedPropertyType.Boolean) p.boolValue = value != 0;
         else p.intValue = value;
+        p.serializedObject.ApplyModifiedPropertiesWithoutUndo();
     }
 
     [MenuItem("Nodo/2. Compilar APK para probar en el celular", false, 2)]
@@ -149,7 +148,7 @@ public static class NodoSetup
     [MenuItem("Nodo/Guardado/Borrarlo (empezar de cero)", false, 42)]
     public static void DeleteSave()
     {
-        if (File.Exists(SavePath)) File.Delete(SavePath);
+        SaveSystem.DeleteFiles();
         Debug.Log("Nodo: guardado borrado. La próxima vez sale la historia desde el inicio.");
     }
 

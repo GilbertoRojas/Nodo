@@ -183,7 +183,6 @@ public class GameController : MonoBehaviour
     {
         if (Level == null) return;
         float real = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
-        if (Input.GetKeyDown(KeyCode.Escape) && State != Phase.Won) SetPaused(!Paused);
         bool running = State == Phase.Playing && !Paused;
 
         // cámara lenta mientras se ajusta una bocina: hay tiempo de pensar
@@ -458,6 +457,13 @@ public class GameController : MonoBehaviour
         if (Paused) Select(null);
         if (Music.I != null) Music.I.SetDuck(Paused ? 0.45f : 1f);
         hud.ShowPause(Paused);
+    }
+
+    // El botón de atrás del celular o Esc: pausa el nivel y, si ya se ganó, regresa a los niveles.
+    public void Back()
+    {
+        if (State != Phase.Won) SetPaused(!Paused);
+        else if (hud.SummaryOpen) app.ShowLevels(Index / Levels.PerChapter);
     }
 
     // Si llega una llamada o se sale de la app a mitad del nivel, se pausa sola.

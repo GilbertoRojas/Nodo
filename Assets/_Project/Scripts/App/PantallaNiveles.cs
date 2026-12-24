@@ -45,7 +45,7 @@ public partial class NodoApp
             Color c = !open ? UIKit.PanelLight : cleared ? (boss ? UIKit.Amber : UIKit.Mint) : UIKit.Bone;
             Image halo = UIKit.Image(ui, "Halo", Res.Sprite("UI/circulo"), UIKit.Alpha(UIKit.Ink, 0.85f));
             UIKit.Place(halo.rectTransform, UIKit.Center, at, Vector2.one * (size + 26f));
-            Button b = UIKit.RoundButton(ui, open ? "ic_jugar" : "ic_candado", c, UIKit.Ink, () => PlayStory(i, blindToggle && SaveSystem.IsCleared(i)), UIKit.Center, at, size);
+            Button b = UIKit.RoundButton(ui, open ? "ic_jugar" : "ic_candado", c, UIKit.Ink, () => StartLevel(i, blindToggle && SaveSystem.IsCleared(i)), UIKit.Center, at, size);
             Image icon = b.transform.GetChild(0).GetComponent<Image>();
             if (open) { Destroy(icon.gameObject); UIKit.Title(b.transform, (i + 1).ToString(), 68, UIKit.Ink, TextAnchor.MiddleCenter, UIKit.Center, Vector2.zero, new Vector2(140f, 90f)); }
             else icon.color = UIKit.Muted;

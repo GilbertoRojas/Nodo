@@ -132,7 +132,11 @@ public partial class NodoApp : MonoBehaviour
         if (Input.GetKeyDown(KeyCode.Escape) && back != null && !switching) { if (Sfx.I != null) Sfx.I.Back(); back(); }
         ApplySafeArea();
         TickMenuWorld(Mathf.Min(Time.unscaledDeltaTime, 0.05f));
+        SaveSystem.Tick(Time.unscaledDeltaTime);
     }
+
+    void OnApplicationPause(bool away) { if (away) SaveSystem.Flush(); }
+    void OnApplicationQuit() { SaveSystem.Flush(); }
 
     // En celulares con muesca, la interfaz no se mete debajo. También decide si la pantalla manda por alto o por ancho,
     // para que los 1920 x 1080 de referencia siempre quepan completos.
@@ -201,10 +205,18 @@ public partial class NodoApp : MonoBehaviour
     public void ShowOptions() { Go(BuildOptions); }
     public void ShowCredits() { Go(BuildCredits); }
 
-    public void PlayStory(int level, bool blind) { Go(() => GameController.Create(this, worldRoot, uiRoot, level, blind)); }
-    public void PlayChallenge(bool daily, ChallengeDifficulty d) { Go(() => { ChallengeController.Create(this, worldRoot, uiRoot, daily, d); back = ShowModes; }); }
-    public void PlayPrediction() { Go(() => { PredictionController.Create(this, worldRoot, uiRoot); back = ShowModes; }); }
-    public void PlayTide() { Go(() => TideController.Create(this, worldRoot, uiRoot)); }
+    // "back" se pone antes de armar la pantalla, porque la ayuda de la primera vez lo guarda para devolverlo al cerrarse.
+    public void PlayStory(int level, bool blind) { Go(() => { GameController g = null; back = () => g.Back(); g = GameController.Create(this, worldRoot, uiRoot, level, blind); }); }
+    public void PlayChallenge(bool daily, ChallengeDifficulty d) { Go(() => { back = ShowModes; ChallengeController.Create(this, worldRoot, uiRoot, daily, d); }); }
+    public void PlayPrediction() { Go(() => { back = ShowModes; PredictionController.Create(this, worldRoot, uiRoot); }); }
+    public void PlayTide() { Go(() => { TideController t = null; back = () => t.Back(); t = TideController.Create(this, worldRoot, uiRoot); }); }
+
+    // Desde el menú o la lista de niveles. Quien salió antes de ver el intermedio lo ve al llegar al nivel 9.
+    void StartLevel(int level, bool blind)
+    {
+        if (level == Levels.PerChapter && !SaveSystem.Data.middleSeen) Go(ShowMiddle);
+        else PlayStory(level, blind);
+    }
 
     // Después de callar un motor sigue un pedazo de la historia.
     public void NextAfterBoss(int index)

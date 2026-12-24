@@ -20,7 +20,11 @@ public class NodoSynth : MonoBehaviour
     double alarmPhase;
     double sampleRate = 48000.0;
 
-    void Awake() { sampleRate = AudioSettings.outputSampleRate; }
+    void Awake() { OnAudioChange(false); AudioSettings.OnAudioConfigurationChanged += OnAudioChange; }
+    void OnDestroy() { AudioSettings.OnAudioConfigurationChanged -= OnAudioChange; }
+
+    // Unos audífonos pueden trabajar a otra velocidad que la bocina del celular; sin esto las notas saldrían desafinadas.
+    void OnAudioChange(bool device) { sampleRate = AudioSettings.outputSampleRate; }
 
     public void SetCount(int n) { count = Mathf.Clamp(n, 0, Max); }
     public void SetMaster(float m) { master = Mathf.Clamp01(m); }

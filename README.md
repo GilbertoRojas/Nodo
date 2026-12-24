@@ -9,7 +9,7 @@ Rompecabezas de acción en 2D donde el piso es un patrón de ondas de sonido. Co
 | | |
 |---|---|
 | ![El camino lo haces tú](Tienda/captura_1.jpg) | ![Todo tiene su reflejo](Tienda/captura_4.jpg) |
-| ![Corre de la ola](Tienda/captura_6.jpg) | ![Arma tu propio Sil](Tienda/captura_8.jpg) |
+| ![Aguanta la marea](Tienda/captura_6.jpg) | ![Arma tu propio Sil](Tienda/captura_8.jpg) |
 
 ## Qué trae
 
