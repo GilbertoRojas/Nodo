@@ -1,213 +1,358 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.UI;
 using Nodo.Core;
 
-// El cerebro de la historia. Carga un nivel desde Levels.All, lee la entrada, mueve a Sil y a los ecos,
-// reinicia al morir (sin recargar nada, por eso es instantáneo), detecta la meta, guarda el progreso
-// y muestra la tarjeta de cierre. También maneja el modo A ciegas y la secuencia final.
+// El cerebro de la historia. Arma un nivel de Levels.All, lee la entrada, mueve todo, revisa si se gana o se pierde
+// y guarda el progreso. Reiniciar no recarga nada, por eso es instantáneo.
+// Lo que se ve en pantalla (marcador, pausa, tarjeta final) lo maneja GameHud.
 public class GameController : MonoBehaviour
 {
+    public enum Phase { Playing, Dying, Won }
+
+    public const float SilenceToWin = 0.92f;   // cuánta sala hay que callar en los niveles de motor
+    const float SlowFactor = 0.32f;            // cámara lenta mientras se ajusta una bocina
+
     NodoApp app;
     Camera cam;
-    FieldRenderer field;
-    PlayerController player;
-    RectTransform ui;
-
-    LevelDef level;
-    int levelIndex;
-    bool blindRequested;
+    FieldView field;
+    GameHud hud;
     Transform levelRoot;
+    TuningPanel tuning;
+
     readonly List<SpeakerController> speakers = new List<SpeakerController>();
     readonly List<EcoController> ecos = new List<EcoController>();
-    readonly List<WallView> walls = new List<WallView>();
-    ExitView exitView;
-    MotorView motorView;
+    readonly List<SentinelView> sentinels = new List<SentinelView>();
+    readonly List<SparkView> sparks = new List<SparkView>();
+    readonly List<GateView> gates = new List<GateView>();
+    readonly List<GhostView> ghosts = new List<GhostView>();
+    readonly List<WallDef> ecoWalls = new List<WallDef>();
+    readonly EmitterState[] em = new EmitterState[WaveField.MaxEmitters];
+    ExitView exit;
+    MotorView motor, motor2;
     SpeakerController selected;
     readonly PlayTracker tracker = new PlayTracker();
 
-    double clock;
-    float levelTime;
-    int restarts;
-    bool paused, completed, ending;
-    float silentTimer;
-    float masterSmooth;
-
-    // A ciegas
-    bool blind;
+    float[] ts; int[] hs, phs;     // la configuración actual de las bocinas, como la pide LevelDef
+    double clock;                  // el tiempo del nivel: con él laten las ondas
+    float slow = 1f, dying, winTimer, silentTimer, synthMaster;
+    float graceTimer;              // respiro entre etapas del jefe
+    float sonarClock, sonarRadius; Vector2 sonarFrom; bool sonarOn;
     float blindShow;
-    int peeks;
+    int sparksGot, deathsHere;
+    string lastCause = "";
+    float[] stageT; int[] stageH, stagePh; int stageAdjustments; float stageTime;
 
-    // Interfaz
-    Text hudTitle, hudInfo, hint, bigTitle, peekLabel;
-    Text silenceLabel;           // solo en el nivel 8: cuánto de la sala ya está en silencio
-    const float SilenceToWin = 0.92f;
-    Image flash;
-    TuningPanel tuning;
-    GameObject pausePanel, summaryPanel;
-    Button peekButton;
-    CanvasGroup hintGroup, titleGroup;
-    float hintTimer, titleTimer, flashTimer;
+    public LevelDef Level { get; private set; }
+    public int Index { get; private set; }
+    public PlayerController Player { get; private set; }
+    public Phase State { get; private set; }
+    public int Stage { get; private set; }
+    public int Restarts { get; private set; }
+    public int Peeks { get; private set; }
+    public bool Paused { get; private set; }
+    public bool Blind { get; private set; }
+    public float SilentRatio { get; private set; }
+    public PlayTracker Tracker { get { return tracker; } }
+    public NodoApp App { get { return app; } }
+    public int SparksGot { get { return sparksGot; } }
+    public double Clock { get { return clock; } }
+    public List<SpeakerController> Speakers { get { return speakers; } }
+    public List<EcoController> Ecos { get { return ecos; } }
+    public bool SparkTaken(int i) { return sparks[i].Taken; }
+    public FieldView Field { get { return field; } }
 
     public static GameController Create(NodoApp app, Transform root, RectTransform ui, int levelIndex, bool blind)
     {
         var go = new GameObject("Historia");
         go.transform.SetParent(root, false);
         var g = go.AddComponent<GameController>();
-        g.Init(app, ui, levelIndex, blind);
+        g.app = app;
+        g.cam = app.Cam;
+        g.Blind = blind && SaveSystem.IsCleared(levelIndex);
+        if (app.IsTouch) FloatingJoystick.Create(ui);
+        g.hud = GameHud.Create(g, ui);
+        g.tuning = TuningPanel.Create(g.hud.TuningParent);
+        PointerService.Reset();
+        PointerService.ShareWithJoystick = app.IsTouch;
+        PointerService.Claims = g.TouchHitsSpeaker;
+        g.Load(levelIndex);
         return g;
     }
 
-    void Init(NodoApp a, RectTransform uiRoot, int index, bool blindMode)
-    {
-        app = a;
-        cam = a.Cam;
-        ui = uiRoot;
-        blindRequested = blindMode;
+    // ===================== Armar el nivel =====================
 
-        var f = new GameObject("Campo");
-        f.transform.SetParent(transform, false);
-        f.AddComponent<SpriteRenderer>();
-        field = f.AddComponent<FieldRenderer>();
-
-        var p = new GameObject("Sil");
-        p.transform.SetParent(transform, false);
-        player = p.AddComponent<PlayerController>();
-        player.Died += OnDied;
-
-        PointerService.RightHalfOnly = app.IsTouch;
-        PointerService.Reset();
-        PointerService.Claims = TouchHitsSpeaker;
-        if (app.IsTouch) FloatingJoystick.Create(ui);
-
-        BuildUI();
-        LoadLevel(index);
-    }
-
-    // ===================== Niveles =====================
-
-    public void LoadLevel(int index)
+    public void Load(int index)
     {
         if (levelRoot != null) Destroy(levelRoot.gameObject);
-        speakers.Clear();
-        ecos.Clear();
-        walls.Clear();
-        levelIndex = index;
-        level = Levels.All[index];
-
+        speakers.Clear(); ecos.Clear(); sentinels.Clear(); sparks.Clear(); gates.Clear(); ghosts.Clear(); ecoWalls.Clear();
+        Index = index;
+        Level = Levels.All[index];
+        if (Blind) Blind = SaveSystem.IsCleared(index);
         levelRoot = new GameObject("Nivel " + (index + 1)).transform;
         levelRoot.SetParent(transform, false);
 
-        foreach (WallDef w in level.Walls) walls.Add(WallView.Create(levelRoot, w));
-        for (int i = 0; i < level.Speakers.Length; i++)
+        field = FieldView.Create(levelRoot, cam, Level.Theme, Level.Width);
+        FieldTheme th = field.Theme;
+        foreach (WallDef w in Level.Walls)
         {
-            SpeakerController s = SpeakerController.Create(levelRoot, level.Speakers[i], "Bocina " + (i + 1));
-            s.Configure(level.AllowMove, level.AllowTune, level.AllowPhase);
+            WallView.Create(levelRoot, w, th.Wall, Level.HasMirror && Mathf.Abs(w.X - Level.MirrorX) < 0.01f);
+            ecoWalls.Add(w);
+        }
+        for (int i = 0; i < Level.Speakers.Length; i++)
+        {
+            SpeakerController s = SpeakerController.Create(levelRoot, Level.Speakers[i], "Bocina " + (i + 1));
+            s.Configure(Level.AllowMove, Level.AllowTune, Level.AllowPhase);
             s.Adjusted += OnAdjusted;
             speakers.Add(s);
+            if (Level.Mirrored(i)) ghosts.Add(GhostView.Create(levelRoot, s, Level.MirrorX));
         }
-        foreach (EcoDef e in level.Ecos)
+        ts = new float[speakers.Count]; hs = new int[speakers.Count]; phs = new int[speakers.Count];
+        foreach (EcoDef e in Level.Ecos)
         {
-            EcoController eco = EcoController.Create(levelRoot, e, level.Walls);
+            EcoController eco = EcoController.Create(levelRoot, e, ecoWalls);
             eco.Vanished = OnEcoVanished;
             ecos.Add(eco);
         }
-        if (!level.WinBySilence) exitView = ExitView.Create(levelRoot, level.ExitX, level.ExitY);
-        else exitView = null;
-        motorView = level.MotorVisible ? MotorView.Create(levelRoot, level.MotorX, level.MotorY) : null;
+        foreach (SentinelDef s in Level.Sentinels) sentinels.Add(SentinelView.Create(levelRoot, s));
+        for (int i = 0; i < Level.Sparks.Length; i++) sparks.Add(SparkView.Create(levelRoot, Level.Sparks[i], i));
+        foreach (GateDef g in Level.Gates) gates.Add(GateView.Create(levelRoot, g));
+        exit = Level.WinBySilence ? null : ExitView.Create(levelRoot, Level.ExitX, Level.ExitY, sparks.Count, th.Exit);
+        motor = Level.MotorVisible ? MotorView.Create(levelRoot, new Vector2(Level.MotorX, Level.MotorY), Level.Stages != null, Level.Stages != null ? 3.0f : 2.7f) : null;
+        motor2 = Level.Stages != null ? MotorView.Create(levelRoot, new Vector2(Level.Motor2X, Level.Motor2Y), true, 1.9f) : null;
 
-        field.Field.SetEmitterCount(speakers.Count + 1);
-        player.SetWalls(level.Walls);
-        player.Place(new Vector2(level.SpawnX, level.SpawnY));
+        if (Player != null) Destroy(Player.gameObject);
+        Player = PlayerController.Create(levelRoot);
+        Player.Died += OnDied;
+        Player.Place(new Vector2(Level.SpawnX, Level.SpawnY), Level.Width);
 
-        clock = 0.0;
-        levelTime = 0f;
-        restarts = 0;
-        selected = null;
-        completed = false;
-        ending = false;
-        paused = false;
-        silentTimer = 0f;
-        peeks = 0;
-        tracker.StartAttempt();
-
-        blind = blindRequested && SaveSystem.IsCleared(index);
-        blindShow = blind ? 3f : 0f;
-        foreach (WallView w in walls) w.SetBright(blind);
-        if (peekButton != null) peekButton.gameObject.SetActive(blind);
-
-        if (summaryPanel != null) Destroy(summaryPanel);
-        if (pausePanel != null) pausePanel.SetActive(false);
-
-        hudTitle.text = "Nivel " + (index + 1) + " · " + level.Title + (blind ? "  ·  A ciegas" : "");
-        if (silenceLabel != null) silenceLabel.gameObject.SetActive(level.WinBySilence);
-        ShowBigTitle((index + 1) + ". " + level.Title);
-        ShowHint(HintFor(index));
-        UpdateHud();
+        Restarts = 0; Peeks = 0; Stage = 0; deathsHere = 0; lastCause = "";
+        Paused = false;
+        slow = 1f;
+        stageT = null; stageAdjustments = 0; stageTime = 0f;
+        app.Rig.Fit(Level.Width, Player.transform);
+        app.Rig.Punch(1.16f);
+        Begin(true);
+        field.Reveal(Player.Position, 17f);
+        if (Music.I != null) { Music.I.Play(Level.WinBySilence || Level.FrontSpeed > 0f ? "jefe" : Level.Chapter == 2 ? "capitulo2" : "capitulo1"); Music.I.SetDuck(1f); }
+        hud.OnLevelLoaded();
     }
 
-    string HintFor(int i)
+    // Deja todo en su lugar para un intento nuevo.
+    void Begin(bool first)
     {
-        bool touch = app.IsTouch;
-        switch (i)
+        State = Phase.Playing;
+        clock = 0.0;
+        silentTimer = 0f; winTimer = 0f; dying = 0f; sparksGot = 0;
+        sonarClock = 0f; sonarOn = false;
+        Player.ResetState();
+        for (int i = 0; i < speakers.Count; i++)
         {
-            case 0: return touch ? "Arrastra el pulgar izquierdo para moverte. Camina por el verde."
-                                 : "Muévete con WASD o las flechas. Camina por el verde.";
-            case 1: return "En lo naranja se llena tu barra. Cruza rápido y descansa en el verde.";
-            case 2: return "El verde oscuro también te cuida, pero ahí caminas más lento.";
-            case 3: return touch ? "Toca una bocina y arrástrala por su riel. El otro pulgar mueve a Sil."
-                                 : "Arrastra la bocina por su riel con el ratón.";
-            case 4: return touch ? "Toca una bocina y elige su tono en los botones de abajo."
-                                 : "Haz clic en una bocina y cambia su tono con las teclas 1 a 4.";
-            case 5: return touch ? "Las flechas de abajo cambian el desfase sin mover la bocina."
-                                 : "Q y E cambian el desfase sin mover la bocina.";
-            case 6: return "Cuando los tonos no coinciden, el piso late. Espera tu ventana.";
-            case 7: return "Calla al motor: pon una bocina encima de él, con su mismo tono y el desfase contrario (180°).";
+            speakers[i].ResetState();
+            speakers[i].SetAwake(Level.Stages == null || i < Level.Stages[Stage].Awake);
+            if (stageT != null) speakers[i].ForceState(stageT[i], stageH[i], stagePh[i]);
         }
-        return "";
+        foreach (EcoController e in ecos) e.ResetState();
+        foreach (SparkView s in sparks) s.ResetState();
+        if (exit != null) exit.SetSparks(0);
+        if (motor2 != null) motor2.Awake = Level.Stages[Stage].Second;
+        Select(null);
+        tracker.StartAttempt(stageAdjustments, stageTime);
+        graceTimer = Stage > 0 ? 0f : 99f;
+        field.Field.Gain = Stage > 0 ? 0f : 1f;
+        blindShow = Blind ? (first ? 3f : Mathf.Max(blindShow, 1.5f)) : 0f;
+        FillEmitters();
+        foreach (GateView g in gates) g.ResetState(QuietAt(g.Def.SX, g.Def.SY));
+        hud.OnAttempt();
     }
 
-    // ===================== Ciclo =====================
+    // Le pone al campo las ondas de este instante. LevelDef.Emitters es la misma función que usa el solver.
+    void FillEmitters()
+    {
+        for (int i = 0; i < speakers.Count; i++) { ts[i] = speakers[i].T; hs[i] = speakers[i].Harmonic; phs[i] = speakers[i].PhaseStep; }
+        int n = Level.Emitters(em, ts, hs, phs, Stage, clock);
+        WaveField f = field.Field;
+        f.SetEmitterCount(n);
+        for (int i = 0; i < n; i++) f.SetEmitter(i, em[i]);
+    }
+
+    bool QuietAt(float x, float y) { return field.Field.SampleAt(x, y, clock) < field.Field.Settings.EdgeMax; }
+
+    // ===================== Cada cuadro =====================
 
     void Update()
     {
-        if (level == null) return;
-        float dt = Mathf.Min(Time.deltaTime, 0.05f);
-        if (Input.GetKeyDown(KeyCode.Escape) && !completed) SetPaused(!paused);
-        bool running = !paused && !completed;
-        if (running) { clock += dt; levelTime += dt; tracker.Tick(dt); }
+        if (Level == null) return;
+        float real = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+        if (Input.GetKeyDown(KeyCode.Escape) && State != Phase.Won) SetPaused(!Paused);
+        bool running = State == Phase.Playing && !Paused;
+
+        // cámara lenta mientras se ajusta una bocina: hay tiempo de pensar
+        bool adjusting = running && SaveSystem.Data.slowAssist && ((selected != null && selected.Dragging) || Time.unscaledTime - tuning.LastTouch < 0.9f);
+        slow = Mathf.MoveTowards(slow, adjusting ? SlowFactor : 1f, real * 5f);
+        float dt = running ? real * slow : 0f;
 
         if (running)
         {
-            if (Input.GetKeyDown(KeyCode.R)) Restart(true);
+            if (Input.GetKeyDown(KeyCode.R)) { Restart(true); return; }
             HandleSelection();
+            clock += dt;
+            tracker.Tick(dt);
         }
-
+        FillEmitters();
         WaveField f = field.Field;
-        f.SetEmitter(0, level.MotorState);
-        for (int i = 0; i < speakers.Count; i++) f.SetEmitter(i + 1, speakers[i].State);
+        if (running) Step(f, dt);
 
-        if (running) player.Tick(MoveInput.Read(), f, clock, dt, level.DamageScale);
+        UpdateSight(running ? dt : 0f);
+        if (Level.FrontSpeed > 0f) field.SetFront(Level.FrontX(clock), true);
+        bool grid = ecos.Count > 0 || Level.WinBySilence;
+        field.Redraw(clock, grid);
+        if (running) for (int i = 0; i < ecos.Count; i++) ecos[i].Tick(Player, f, clock, dt);
+        if (running && Level.WinBySilence) StepBoss(f, dt);
 
-        UpdateBlind(dt);
-        field.Redraw(clock);
-
-        if (running)
-            foreach (EcoController e in ecos) e.Tick(player, f, clock, dt);
-
-        CheckWin(f, dt);
-        UpdateAudio(dt);
-        UpdateUi(dt);
+        Animate(Paused ? 0f : real, dt);
+        if (State == Phase.Dying && !Paused) { dying -= real; if (dying <= 0f) { Restarts++; Begin(false); hud.OnRestart(); if (Sfx.I != null) Sfx.I.Play("renace", 0.6f); } }
+        if (State == Phase.Won) StepWin(real);
+        UpdateAudio(real);
+        hud.Tick(real);
     }
 
-    // Verdadero si el toque cae cerca de una bocina que se puede usar. Así se pueden tocar
-    // las bocinas del lado izquierdo aunque ahí viva el joystick.
+    // Todo lo que puede cambiar la suerte de Sil en este cuadro.
+    void Step(WaveField f, float dt)
+    {
+        Player.ClearSolids();
+        ecoWalls.Clear();
+        foreach (WallDef w in Level.Walls) { Player.AddSolid(w); ecoWalls.Add(w); }
+        foreach (GateView g in gates)
+        {
+            g.Tick(QuietAt(g.Def.SX, g.Def.SY), dt);
+            if (g.Blocks) { Player.AddSolid(g.Def.Door); ecoWalls.Add(g.Def.Door); }
+        }
+        Player.Tick(MoveInput.Read(), f, clock, dt, Level.DamageScale);
+        if (State != Phase.Playing) return;
+        Vector2 sil = Player.Position;
+
+        if (Level.FrontSpeed > 0f && sil.x - SilTuning.Radius < Level.FrontX(clock)) { Player.Kill("ola"); return; }
+        for (int i = 0; i < sentinels.Count; i++)
+        {
+            float x, y;
+            Level.Sentinels[i].At(clock, out x, out y);
+            if ((new Vector2(x, y) - sil).magnitude < SentinelDef.KillRadius) { Player.Kill("centinela"); return; }
+        }
+        foreach (SparkView s in sparks)
+        {
+            if (s.Taken || (new Vector2(s.Def.X, s.Def.Y) - sil).magnitude > SparkDef.Radius) continue;
+            s.Take();
+            sparksGot++;
+            Fx.I.Gather(s.transform.position, new Vector2(Level.ExitX, Level.ExitY), UIKit.Hex("FFE08A"), 10);
+            Fx.I.Ring(s.transform.position, UIKit.Hex("FFE08A"), 0.2f, 1.1f, 0.5f);
+            Player.View.Pop(0.28f);
+            if (Sfx.I != null) Sfx.I.Play("chispa", 0.8f, 0.92f + 0.12f * sparksGot);
+            Haptics.Tap();
+            if (exit != null) exit.SetSparks(sparksGot);
+            hud.OnSpark();
+        }
+        if (exit != null)
+        {
+            exit.Open = sparksGot >= sparks.Count && QuietAt(Level.ExitX, Level.ExitY);
+            if (exit.Open && (new Vector2(Level.ExitX, Level.ExitY) - sil).magnitude < 0.45f) Win();
+        }
+    }
+
+    // Niveles de motor: se gana callando la sala. El núcleo además cambia de voz dos veces.
+    void StepBoss(WaveField f, float dt)
+    {
+        if (graceTimer < 20f)
+        {
+            // después de cada etapa hay un respiro: el volumen general sube poco a poco
+            graceTimer += dt;
+            f.Gain = Mathf.Clamp01((graceTimer - 1.4f) / 5.0f);
+        }
+        else f.Gain = 1f;
+        SilentRatio = f.SilentRatio();
+        bool quiet = SilentRatio >= SilenceToWin;
+        silentTimer = quiet ? silentTimer + dt : 0f;
+        if (motor != null) motor.Calm = Mathf.Clamp01((SilentRatio - 0.25f) / 0.7f);
+        if (motor2 != null) motor2.Calm = motor.Calm;
+        hud.SetSilence(SilentRatio, silentTimer / 1f);
+        if (silentTimer < 1f) return;
+        silentTimer = 0f;
+        if (Level.Stages != null && Stage + 1 < Level.Stages.Length) NextStage(); else Win();
+    }
+
+    void NextStage()
+    {
+        Stage++;
+        CoreStage st = Level.Stages[Stage];
+        for (int i = 0; i < speakers.Count; i++) speakers[i].SetAwake(i < st.Awake);
+        if (motor2 != null) motor2.Awake = st.Second;
+        // aquí se guarda la partida: si pierde, vuelve al inicio de esta etapa
+        stageT = (float[])ts.Clone(); stageH = (int[])hs.Clone(); stagePh = (int[])phs.Clone();
+        stageAdjustments = tracker.Adjustments; stageTime = tracker.AttemptTime;
+        graceTimer = 0f;
+        field.Field.Gain = 0f;
+        foreach (EcoController e in ecos) if (!e.Alive) e.ResetState();
+        Vector2 at = st.Second ? new Vector2(Level.Motor2X, Level.Motor2Y) : new Vector2(Level.MotorX, Level.MotorY);
+        field.Hit(at, 1f);
+        app.Rig.Shake(0.9f);
+        Fx.I.Ring(at, UIKit.Coral, 0.5f, 7f, 1.1f);
+        Fx.I.Burst(at, UIKit.Pink, 26, 7f, 0.4f);
+        if (Sfx.I != null) Sfx.I.Play("etapa", 1f);
+        Haptics.Hit();
+        hud.OnStage();
+    }
+
+    void Animate(float real, float dt)
+    {
+        // en cámara lenta las cosas se animan a su ritmo, pero Sil y los paneles responden siempre
+        float beat = field.Field.Settings.BeatHz;
+        foreach (SpeakerController s in speakers) { s.Animate(clock, beat, real); if (s.Dragging && Sfx.I != null) Sfx.I.Rail(s.RailSpeed, real); }
+        foreach (GhostView g in ghosts) g.Tick(real);
+        foreach (SentinelView s in sentinels) s.Tick(clock, real);
+        foreach (SparkView s in sparks) if (!s.Taken) s.Tick(real);
+        if (exit != null) exit.Tick(real);
+        if (motor != null) motor.Tick(clock, Level.Stages != null ? Level.Stages[Stage].H1 : Level.MotorHarmonic, real);
+        if (motor2 != null) motor2.Tick(clock, Level.Stages[Stage].H2, real);
+        if (State == Phase.Playing) Player.Animate(real);
+    }
+
+    // Lo que se alcanza a ver: A ciegas y A oscuras.
+    void UpdateSight(float dt)
+    {
+        if (State == Phase.Won) { field.Visibility = Mathf.MoveTowards(field.Visibility, 1f, Time.unscaledDeltaTime * 2f); field.SetSonar(Vector2.zero, 0f, 0f); return; }
+        if (Level.SonarPeriod > 0f && !Blind)
+        {
+            field.Visibility = Mathf.MoveTowards(field.Visibility, clock < 2.2 ? 1f : 0f, Time.unscaledDeltaTime * 1.6f);
+            sonarClock += dt;
+            if (sonarClock >= Level.SonarPeriod || (!sonarOn && clock > 3.2))
+            {
+                sonarClock = 0f; sonarOn = true; sonarRadius = 0f; sonarFrom = Player.Position;
+                if (dt > 0f && Sfx.I != null) Sfx.I.Play("sonar", 0.75f);
+            }
+            if (sonarOn) sonarRadius += dt * 8.5f;
+            field.SetSonar(sonarFrom, sonarRadius, sonarOn ? Mathf.Clamp01(1.25f - sonarRadius / 26f) : 0f);
+            return;
+        }
+        if (!Blind) { field.Visibility = 1f; return; }
+        blindShow = Mathf.Max(0f, blindShow - dt);
+        field.Visibility = Mathf.MoveTowards(field.Visibility, blindShow > 0f ? 1f : 0f, Time.unscaledDeltaTime * 2.5f);
+    }
+
+    public void Peek()
+    {
+        if (!Blind || State != Phase.Playing) return;
+        Peeks++;
+        blindShow = 1.2f;
+        hud.OnPeek();
+    }
+
+    // ===================== Bocinas =====================
+
+    // Verdadero si el toque cae cerca de una bocina que se puede usar, aunque esté del lado del joystick.
     bool TouchHitsSpeaker(Vector2 screen)
     {
-        if (cam == null || completed) return false;
-        Vector2 world = cam.ScreenToWorldPoint(screen);
-        foreach (SpeakerController s in speakers)
-            if (s != null && s.IsInteractive && Vector2.Distance(world, s.transform.position) < 1.3f) return true;
+        if (cam == null || State != Phase.Playing || Paused) return false;
+        Vector2 w = cam.ScreenToWorldPoint(screen);
+        foreach (SpeakerController s in speakers) if (s != null && s.IsInteractive && (w - s.Position).magnitude < 1.25f) return true;
         return false;
     }
 
@@ -218,369 +363,191 @@ public class GameController : MonoBehaviour
         if (p.Down && !p.StartedOverUI)
         {
             SpeakerController pick = null;
-            float best = app.IsTouch ? 1.3f : 0.9f;
+            float best = app.IsTouch ? 1.3f : 0.95f;
             foreach (SpeakerController s in speakers)
             {
                 if (!s.IsInteractive) continue;
-                float d = Vector2.Distance(world, s.transform.position);
+                float d = (world - s.Position).magnitude;
                 if (d < best) { best = d; pick = s; }
             }
             Select(pick);
-            if (selected != null && selected.CanMove)
+            if (selected != null)
             {
-                selected.BeginDrag();
-                if (Sfx.I != null) Sfx.I.Drag();
+                Haptics.Tap();
+                if (selected.CanMove) { selected.BeginDrag(); if (Sfx.I != null) Sfx.I.Play("agarrar", 0.6f); }
             }
         }
         if (selected != null)
         {
             if (p.Held && selected.Dragging) selected.DragTo(world);
             if (p.Up) selected.EndDrag();
-            if (Input.GetKeyDown(KeyCode.Alpha1)) selected.SetHarmonic(1);
-            if (Input.GetKeyDown(KeyCode.Alpha2)) selected.SetHarmonic(2);
-            if (Input.GetKeyDown(KeyCode.Alpha3)) selected.SetHarmonic(3);
-            if (Input.GetKeyDown(KeyCode.Alpha4)) selected.SetHarmonic(4);
+            for (int h = 1; h <= 4; h++) if (Input.GetKeyDown(KeyCode.Alpha0 + h)) selected.SetHarmonic(h);
             if (Input.GetKeyDown(KeyCode.Q)) selected.ChangePhase(-1);
             if (Input.GetKeyDown(KeyCode.E)) selected.ChangePhase(1);
         }
-        // con el teclado, Tab cambia de bocina
-        if (Input.GetKeyDown(KeyCode.Tab)) CycleSelection();
+        if (Input.GetKeyDown(KeyCode.Tab)) CycleSelection(); // con el teclado, Tab cambia de bocina
     }
 
     void CycleSelection()
     {
-        var list = speakers.FindAll(s => s.CanTune || s.CanPhase);
+        List<SpeakerController> list = speakers.FindAll(s => s.IsInteractive && (s.CanTune || s.CanPhase));
         if (list.Count == 0) return;
-        int i = selected == null ? -1 : list.IndexOf(selected);
-        Select(list[(i + 1) % list.Count]);
+        Select(list[((selected == null ? -1 : list.IndexOf(selected)) + 1) % list.Count]);
     }
 
-    void Select(SpeakerController s)
+    public void Select(SpeakerController s)
     {
         if (selected != null && selected != s) selected.EndDrag();
         selected = s;
         foreach (SpeakerController sp in speakers) sp.SetSelected(sp == selected);
-        tuning.Show(completed ? null : selected);
+        if (tuning != null) tuning.Show(State == Phase.Playing ? selected : null);
     }
 
     void OnAdjusted(SpeakerController s, string kind)
     {
         tracker.Count();
-        if (kind != "mover" && Sfx.I != null) Sfx.I.Click();
-        UpdateHud();
+        if (Sfx.I != null)
+        {
+            if (kind == "tono") Sfx.I.Play("tono_" + s.Harmonic, 0.6f);
+            else if (kind == "fase") Sfx.I.Play("fase", 0.7f, 0.85f + s.PhaseStep * 0.05f);
+        }
+        if (kind != "mover") { Fx.I.Ring(s.Position, kind == "tono" ? UIKit.Amber : UIKit.Violet, 0.5f, 1.5f, 0.4f); Haptics.Tick(); }
+        hud.OnAdjusted(kind);
     }
 
-    void OnDied()
+    // ===================== Perder y ganar =====================
+
+    void OnDied(string cause)
     {
-        FxBurst.Spawn(player.transform.position, FieldRenderer.NoiseColor, 16, 3.5f);
-        Restart(false);
+        if (State != Phase.Playing) return;
+        State = Phase.Dying;
+        dying = 0.62f;
+        lastCause = cause;
+        deathsHere++;
+        Select(null);
+        Vector2 p = Player.Position;
+        Fx.I.Burst(p, Player.View.BodyColor, 20, 5.5f, 0.36f);
+        Fx.I.Burst(p, field.Theme.Hot, 14, 3.5f, 0.42f);
+        Fx.I.Ring(p, field.Theme.Crest, 0.2f, 2.4f, 0.6f);
+        field.Hit(p, 1f);
+        app.Rig.Shake(0.75f);
+        if (Sfx.I != null) Sfx.I.Play("muerte", 0.85f);
+        Haptics.Hit();
+        hud.OnDied(cause, deathsHere);
     }
 
     void OnEcoVanished(EcoController e, bool burst)
     {
-        FxBurst.Spawn(e.transform.position, burst ? UIKit.Orange : new Color(1f, 1f, 1f, 0.6f), burst ? 18 : 8, burst ? 4f : 1.5f);
-        if (burst && Sfx.I != null) Sfx.I.EcoBurst();
+        Fx.I.Burst(e.transform.position, burst ? UIKit.Coral : UIKit.Alpha(UIKit.Bone, 0.7f), burst ? 22 : 9, burst ? 5f : 1.6f, 0.34f);
+        if (burst) { Fx.I.Ring(e.transform.position, UIKit.Amber, 0.2f, 1.6f, 0.45f); app.Rig.Shake(0.35f); }
+        if (Sfx.I != null) Sfx.I.Play(burst ? "eco_revienta" : "eco_hambre", 0.7f);
     }
 
     public void Restart(bool manual)
     {
-        if (completed) return;
-        restarts++;
-        clock = 0.0; // el latido arranca igual en cada intento
-        silentTimer = 0f;
-        player.ResetState();
-        foreach (SpeakerController s in speakers) s.ResetState();
-        foreach (EcoController e in ecos) e.ResetState();
-        Select(null);
-        tracker.StartAttempt();
-        flashTimer = 0.25f;
-        if (blind) blindShow = Mathf.Max(blindShow, 1.5f);
-        UpdateHud();
-    }
-
-    void CheckWin(WaveField f, float dt)
-    {
-        if (completed || player.IsDead) return;
-        if (level.WinBySilence)
-        {
-            if (motorView != null) motorView.Calm = Mathf.Clamp01(f.SilentRatio());
-            float ratio = f.SilentRatio();
-            if (silenceLabel != null)
-            {
-                silenceLabel.text = "Silencio " + Mathf.RoundToInt(ratio * 100f) + " %   ·   meta " + Mathf.RoundToInt(SilenceToWin * 100f) + " %";
-                silenceLabel.color = ratio >= SilenceToWin ? UIKit.Yellow : UIKit.Bone;
-            }
-            silentTimer = ratio >= SilenceToWin ? silentTimer + dt : 0f;
-            if (silentTimer >= 1f) Complete();
-            return;
-        }
-        Vector2 ex = new Vector2(level.ExitX, level.ExitY);
-        bool open = f.SampleAt(ex.x, ex.y, clock) < f.Settings.EdgeMax;
-        if (exitView != null) exitView.Open = open;
-        bool close = Vector2.Distance(player.transform.position, ex) < 0.45f;
-        if (close && open && !paused) Complete();
-    }
-
-    void Complete()
-    {
-        completed = true;
-#if UNITY_ANDROID && !UNITY_EDITOR
-        Handheld.Vibrate(); // un toque en la mano al ganar
-#endif
-        Select(null);
-        int seals = Seals.Compute(restarts, tracker.Adjustments, level.ParAdjustments, levelTime, level.ParTime);
-        float prevBest = SaveSystem.Data.bestTime[levelIndex];
-        bool first = SaveSystem.CompleteLevel(levelIndex, levelTime, restarts == 0, seals, level.Skills);
-        bool blindOk = false;
-        if (blind)
-        {
-            SaveSystem.CompleteBlind(levelIndex, peeks);
-            blindOk = peeks <= 1;
-        }
-        if (level.WinBySilence) { StartEnding(first); return; }
-        ShowSummary(seals, first, prevBest, blindOk);
-    }
-
-    void UpdateBlind(float dt)
-    {
-        if (!blind) { field.Visibility = 1f; return; }
-        blindShow = Mathf.Max(0f, blindShow - dt);
-        float target = blindShow > 0f ? 1f : 0f;
-        field.Visibility = Mathf.MoveTowards(field.Visibility, target, dt * 2.5f);
-        if (completed) field.Visibility = 1f;
-    }
-
-    public void Peek()
-    {
-        if (!blind || completed) return;
-        peeks++;
-        blindShow = 1.2f;
-        peekLabel.text = peeks.ToString();
-    }
-
-    // Si llega una llamada o se sale de la app a mitad del nivel, se pausa sola.
-    void OnApplicationPause(bool appPaused)
-    {
-        if (appPaused && level != null && !completed && !ending && pausePanel != null) SetPaused(true);
+        if (State == Phase.Won) return;
+        if (State == Phase.Playing && manual) Restarts++;
+        Begin(false);
+        hud.OnRestart();
     }
 
     public void SetPaused(bool value)
     {
-        paused = value;
-        if (paused) Select(null);
-        pausePanel.SetActive(paused);
+        if (State == Phase.Won) return;
+        Paused = value;
+        if (Paused) Select(null);
+        if (Music.I != null) Music.I.SetDuck(Paused ? 0.45f : 1f);
+        hud.ShowPause(Paused);
     }
 
-    void UpdateAudio(float dt)
+    // Si llega una llamada o se sale de la app a mitad del nivel, se pausa sola.
+    void OnApplicationPause(bool out_) { if (out_ && Level != null && State != Phase.Won && !Paused) SetPaused(true); }
+
+    void Win()
+    {
+        State = Phase.Won;
+        winTimer = 0f;
+        Select(null);
+        Haptics.Win();
+        Vector2 at = Level.WinBySilence ? Player.Position : new Vector2(Level.ExitX, Level.ExitY);
+        if (Level.WinBySilence)
+        {
+            field.Field.Gain = 1f;
+            field.Hit(new Vector2(Level.MotorX, Level.MotorY), 0.8f);
+            if (Sfx.I != null) Sfx.I.Play("apagado", 1f);
+            Music.I.Play("");
+        }
+        else
+        {
+            if (Sfx.I != null) Sfx.I.Play("ganar", 0.8f);
+            Fx.I.Burst(at, field.Theme.Line, 26, 5.5f, 0.32f, true);
+            Fx.I.Ring(at, field.Theme.Line, 0.4f, 3.2f, 0.8f);
+            app.Rig.Punch(0.96f);
+        }
+
+        int seals = Seals.Compute(Restarts, tracker.Adjustments, Level.ParAdjustments, tracker.AttemptTime, Level.ParTime);
+        float before = SaveSystem.Data.bestTime[Index];
+        bool first;
+        int earned = SaveSystem.CompleteLevel(Index, tracker.AttemptTime, Restarts == 0, seals, Level.Skills, out first);
+        if (Blind) earned += SaveSystem.CompleteBlind(Index, Peeks);
+        result = new Result { Seals = seals, Earned = earned, First = first, Before = before };
+    }
+
+    public struct Result { public int Seals, Earned; public bool First; public float Before; }
+    Result result;
+
+    // Sil entra a la salida, y luego sale la tarjeta. En los niveles de motor primero hay silencio.
+    void StepWin(float real)
+    {
+        float before = winTimer;
+        winTimer += real;
+        if (!Level.WinBySilence)
+        {
+            Vector2 to = new Vector2(Level.ExitX, Level.ExitY);
+            float k = Mathf.Clamp01(winTimer / 0.45f);
+            Player.Position = Vector2.Lerp(Player.Position, to, 1f - Mathf.Exp(-real * 12f));
+            Player.transform.localScale = Vector3.one * Mathf.Max(0.001f, 1f - k * k);
+            Player.transform.Rotate(0f, 0f, -real * 420f * k);
+            if (before < 0.8f && winTimer >= 0.8f) hud.ShowSummary(result);
+            return;
+        }
+        Player.View.Tick(Vector2.zero, 0f, 0f, real);
+        if (motor != null) motor.Calm = 1f;
+        if (motor2 != null) motor2.Calm = 1f;
+        if (before < 3.0f && winTimer >= 3.0f) hud.ShowSummary(result);
+    }
+
+    // ===================== Sonido =====================
+
+    void UpdateAudio(float real)
     {
         NodoSynth synth = app.Synth;
-        float target = (paused || completed) ? 0f : player.LocalEnvelope * player.LocalEnvelope;
-        if (ending) target = 0f;
-        masterSmooth = Mathf.MoveTowards(masterSmooth, target, (ending ? 3f : 4f) * dt);
-        synth.SetMaster(masterSmooth);
-        synth.SetCount(speakers.Count + 1);
-        synth.SetVoice(0, 110f * level.MotorHarmonic, level.MotorAmplitude);
-        for (int i = 0; i < speakers.Count; i++)
-            synth.SetVoice(i + 1, 110f * speakers[i].Harmonic, speakers[i].Amplitude);
-        // el pitido de aguante (S3) sube de tono conforme se llena la barra
-        float en = player.Endurance;
-        synth.SetAlarm(400f + 800f * en, en > 0.05f && !completed && !paused ? en : 0f);
+        bool live = State == Phase.Playing && !Paused;
+        float e = Player.LocalEnvelope;
+        synthMaster = Mathf.MoveTowards(synthMaster, live ? e * e * 0.9f : 0f, 5f * real);
+        synth.SetMaster(synthMaster);
+        int n = field.Field.EmitterCount;
+        synth.SetCount(n);
+        for (int i = 0; i < n; i++) synth.SetVoice(i, 110f * em[i].Harmonic, Mathf.Min(1f, em[i].Amplitude));
+        float en = Player.Endurance;
+        synth.SetAlarm(400f + 800f * en, live && en > 0.35f ? en * 0.8f : 0f); // el pitido de aguante sube de tono conforme se cierra el aro
 
-        if (Sfx.I != null)
-        {
-            Sfx.I.Steps(!paused && !completed && player.Band == FieldBand.Node && player.Speed > 0.6f, dt);
-            float close = 0f;
-            foreach (EcoController e in ecos)
-            {
-                if (!e.Alive) continue;
-                float d = Vector2.Distance(e.transform.position, player.transform.position);
-                close = Mathf.Max(close, 1f - d / 5f);
-            }
-            Sfx.I.EcoNear(paused || completed ? 0f : close);
-        }
-    }
-
-    // ===================== Final =====================
-
-    void StartEnding(bool first)
-    {
-        ending = true;
-        app.Synth.Silence();
-        if (Sfx.I != null) Sfx.I.EcoNear(0f);
-        // el silencio es el premio: tres segundos sin nada, después los créditos
-        UiTween.Run(gameObject, 3f, k => { }, () =>
-        {
-            app.ShowCredits(true, first);
-        });
-    }
-
-    // ===================== Interfaz =====================
-
-    void BuildUI()
-    {
-        // HUD arriba
-        hudTitle = UIKit.Label(ui, "", 30, UIKit.Muted, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(380f, -36f), new Vector2(700f, 50f));
-        hudInfo = UIKit.Label(ui, "", 28, UIKit.Bone, TextAnchor.MiddleLeft, new Vector2(0f, 1f), new Vector2(380f, -76f), new Vector2(700f, 44f));
-
-        UIKit.IconButton(ui, Res.Sprite("UI/ui_repetir"), null, 0, () => { if (!completed && !paused) Restart(true); },
-                         new Vector2(1f, 1f), new Vector2(-150f, -56f), 76f);
-        Button pause = UIKit.TextButton(ui, "II", 52, () => SetPaused(!paused), new Vector2(1f, 1f), new Vector2(-56f, -56f), new Vector2(90f, 90f));
-        pause.GetComponent<Text>().fontStyle = FontStyle.Bold;
-
-        peekButton = UIKit.IconButton(ui, Res.Sprite("UI/ui_ojo"), null, 0, Peek, new Vector2(1f, 1f), new Vector2(-250f, -56f), 76f);
-        peekLabel = UIKit.Label(peekButton.transform, "0", 26, UIKit.Yellow, TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0f, -16f), new Vector2(80f, 30f));
-        peekButton.gameObject.SetActive(false);
-
-        // título grande y pista de controles
-        bigTitle = UIKit.Label(ui, "", 76, UIKit.Bone, TextAnchor.MiddleCenter, new Vector2(0.5f, 0.5f), new Vector2(0f, 120f), new Vector2(1600f, 120f));
-        bigTitle.gameObject.AddComponent<Shadow>().effectColor = new Color(0f, 0f, 0f, 0.6f);
-        titleGroup = UIKit.Group(bigTitle.gameObject);
-        hint = UIKit.Label(ui, "", 32, UIKit.Bone, TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0f, 200f), new Vector2(1500f, 60f));
-        hint.gameObject.AddComponent<Shadow>().effectColor = new Color(0f, 0f, 0f, 0.8f);
-        hintGroup = UIKit.Group(hint.gameObject);
-
-        tuning = TuningPanel.Create(ui);
-
-        silenceLabel = UIKit.Label(ui, "", 34, UIKit.Bone, TextAnchor.MiddleCenter, new Vector2(0.5f, 1f), new Vector2(0f, -56f), new Vector2(760f, 50f));
-        silenceLabel.gameObject.AddComponent<Shadow>().effectColor = new Color(0f, 0f, 0f, 0.8f);
-        silenceLabel.gameObject.SetActive(false);
-
-        // destello de pantalla al morir, no bloquea los toques
-        flash = UIKit.Image(ui, "Destello", null, new Color(UIKit.Orange.r, UIKit.Orange.g, UIKit.Orange.b, 0f));
-        UIKit.Stretch(flash.rectTransform);
-
-        BuildPause();
-    }
-
-    void BuildPause()
-    {
-        RectTransform root = UIKit.Node(ui, "Pausa");
-        UIKit.Stretch(root);
-        UIKit.Backdrop(root, new Color(0f, 0f, 0f, 0.7f));
-        UIKit.Label(root, "Pausa", 70, UIKit.Bone, TextAnchor.MiddleCenter, new Vector2(0.5f, 0.5f), new Vector2(0f, 220f), new Vector2(800f, 100f));
-        UIKit.TextButton(root, "Continuar", 52, () => SetPaused(false), new Vector2(0.5f, 0.5f), new Vector2(0f, 70f), new Vector2(600f, 80f));
-        UIKit.TextButton(root, "Reiniciar", 52, () => { SetPaused(false); Restart(true); }, new Vector2(0.5f, 0.5f), new Vector2(0f, -30f), new Vector2(600f, 80f));
-        UIKit.TextButton(root, "Elegir nivel", 52, () => app.ShowLevelSelect(), new Vector2(0.5f, 0.5f), new Vector2(0f, -130f), new Vector2(600f, 80f));
-        UIKit.TextButton(root, "Salir al menú", 52, () => app.ShowMenu(), new Vector2(0.5f, 0.5f), new Vector2(0f, -230f), new Vector2(600f, 80f));
-        pausePanel = root.gameObject;
-        pausePanel.SetActive(false);
-    }
-
-    void ShowBigTitle(string text)
-    {
-        bigTitle.text = text;
-        titleTimer = 2.5f;
-    }
-
-    void ShowHint(string text)
-    {
-        hint.text = text;
-        hintTimer = string.IsNullOrEmpty(text) ? 0f : 7f;
-    }
-
-    void UpdateHud()
-    {
-        if (level == null) return;
-        string info;
-        if (level.ParAdjustments >= 0) info = "Ajustes " + tracker.Adjustments + "  ·  meta " + level.ParAdjustments;
-        else info = "Meta " + level.ParTime.ToString("0") + " s";
-        if (restarts > 0) info += "  ·  reinicios " + restarts;
-        hudInfo.text = info;
-    }
-
-    void UpdateUi(float dt)
-    {
-        titleTimer = Mathf.Max(0f, titleTimer - dt);
-        titleGroup.alpha = Mathf.Clamp01(titleTimer / 0.6f) * Mathf.Clamp01((2.5f - titleTimer) / 0.3f + 0.01f);
-        hintTimer = Mathf.Max(0f, hintTimer - dt);
-        hintGroup.alpha = Mathf.Clamp01(hintTimer / 0.8f);
-        flashTimer = Mathf.Max(0f, flashTimer - dt);
-        Color c = flash.color;
-        c.a = 0.45f * (flashTimer / 0.25f);
-        flash.color = c;
-        if (level.ParAdjustments < 0 && !completed)
-            hudInfo.text = "Tiempo " + levelTime.ToString("0.0") + " s  ·  meta " + level.ParTime.ToString("0") + " s" +
-                           (restarts > 0 ? "  ·  reinicios " + restarts : "");
-    }
-
-    void ShowSummary(int seals, bool first, float prevBest, bool blindOk)
-    {
-        tuning.Show(null);
-        RectTransform root = UIKit.Node(ui, "Resumen");
-        UIKit.Stretch(root);
-        summaryPanel = root.gameObject;
-        UIKit.Backdrop(root, new Color(0f, 0f, 0f, 0.55f));
-        Image panel = UIKit.PanelBox(root, "Tarjeta", new Vector2(0.5f, 0.5f), Vector2.zero, new Vector2(1000f, 760f));
-        Transform p = panel.transform;
-
-        UIKit.Label(p, "Nivel " + (levelIndex + 1) + " · " + level.Title, 52, UIKit.Bone, TextAnchor.MiddleCenter,
-                    new Vector2(0.5f, 1f), new Vector2(0f, -60f), new Vector2(900f, 70f));
-
-        // los tres sellos, aparecen uno por uno con un rebote
-        for (int i = 0; i < 3; i++)
-        {
-            bool on = Seals.Has(seals, i);
-            Image img = UIKit.Image(p, "Sello " + i, Res.Sprite(on ? "UI/ui_sello_on" : "UI/ui_sello_off"), Color.white);
-            UIKit.Place(img.rectTransform, new Vector2(0.5f, 1f), new Vector2(-260f + i * 260f, -190f), new Vector2(150f, 150f));
-            UIKit.Label(p, Seals.Names[i], 28, on ? UIKit.Yellow : UIKit.Muted, TextAnchor.MiddleCenter,
-                        new Vector2(0.5f, 1f), new Vector2(-260f + i * 260f, -290f), new Vector2(250f, 40f));
-            RectTransform rt = img.rectTransform;
-            UiTween.Run(img.gameObject, 0.45f, k => rt.localScale = Vector3.one * UiTween.Back(k), null, 0.25f + i * 0.35f);
-        }
-
-        // números del intento
-        string lines = "Tiempo " + UIKit.Seconds(levelTime);
-        if (prevBest > 0f) lines += "   (mejor " + UIKit.Seconds(Mathf.Min(prevBest, levelTime)) + ")";
-        lines += "\nReinicios " + restarts;
-        if (level.ParAdjustments >= 0)
-        {
-            lines += "\nAjustes " + tracker.Adjustments + "  ·  meta " + level.ParAdjustments;
-            if (tracker.TimeToFirst >= 0f) lines += "\nPensaste " + UIKit.Seconds(tracker.TimeToFirst) + " antes de tu primer ajuste";
-        }
-        else lines += "\nMeta de tiempo " + level.ParTime.ToString("0") + " s";
-        if (blind) lines += "\nA ciegas con " + peeks + (peeks == 1 ? " vistazo" : " vistazos") + (blindOk ? ", ¡logrado!" : "");
-        UIKit.Label(p, lines, 32, UIKit.Bone, TextAnchor.UpperLeft, new Vector2(0.5f, 1f), new Vector2(0f, -440f), new Vector2(820f, 220f));
-
-        // habilidades que puso a trabajar
-        UIKit.Label(p, "Pusiste a trabajar", 26, UIKit.Muted, TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0f, 250f), new Vector2(800f, 40f));
-        int used = 0;
-        for (int i = 0; i < Skills.Count; i++) if (Skills.Has(level.Skills, i)) used++;
-        int k2 = 0;
-        for (int i = 0; i < Skills.Count; i++)
-        {
-            if (!Skills.Has(level.Skills, i)) continue;
-            float x = (k2 - (used - 1) * 0.5f) * 220f;
-            Image ic = UIKit.Image(p, Skills.Names[i], Res.Sprite("Habilidades/" + Skills.Icons[i]), Color.white);
-            UIKit.Place(ic.rectTransform, new Vector2(0.5f, 0f), new Vector2(x, 185f), new Vector2(80f, 80f));
-            UIKit.Label(p, Skills.Names[i], 24, UIKit.Bone, TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(x, 128f), new Vector2(210f, 34f));
-            k2++;
-        }
-
-        if (first)
-        {
-            Image nb = UIKit.Image(p, "Nueva", Res.Sprite("Modos/modo_bitacora"), Color.white);
-            UIKit.Place(nb.rectTransform, new Vector2(0f, 0f), new Vector2(70f, 60f), new Vector2(60f, 60f));
-            UIKit.Label(p, "Nueva tarjeta en la Bitácora", 26, UIKit.Yellow, TextAnchor.MiddleLeft, new Vector2(0f, 0f), new Vector2(290f, 60f), new Vector2(360f, 40f));
-        }
-
-        UIKit.IconButton(p, Res.Sprite("UI/ui_repetir"), "Repetir", 24, () => LoadLevel(levelIndex), new Vector2(1f, 0f), new Vector2(-320f, 75f), 70f);
-        UIKit.IconButton(p, Res.Sprite("UI/ui_siguiente"), "Siguiente", 24, NextLevel, new Vector2(1f, 0f), new Vector2(-110f, 75f), 70f);
-        UIKit.TextButton(p, "Menú", 30, () => app.ShowMenu(), new Vector2(0.5f, 0f), new Vector2(60f, 55f), new Vector2(160f, 50f));
-
-        CanvasGroup g = UIKit.Group(summaryPanel);
-        UiTween.Run(summaryPanel, 0.3f, k => g.alpha = k);
-    }
-
-    void NextLevel()
-    {
-        if (levelIndex + 1 < Levels.Count) LoadLevel(levelIndex + 1);
-        else app.ShowMenu();
+        if (Music.I != null) Music.I.SetNoise(live ? Mathf.InverseLerp(0.25f, 0.9f, e) : 0f);
+        if (Sfx.I == null) return;
+        Sfx.I.Steps(live && Player.Band != FieldBand.Antinode && Player.Speed > 0.7f, real);
+        float eco = 0f, sen = 0f;
+        foreach (EcoController x in ecos) if (x.Alive) eco = Mathf.Max(eco, 1f - ((Vector2)x.transform.position - Player.Position).magnitude / 5f);
+        foreach (SentinelView s in sentinels) sen = Mathf.Max(sen, 1f - (s.Position - Player.Position).magnitude / 5f);
+        Sfx.I.EcoNear(live ? eco : 0f);
+        Sfx.I.SentinelNear(live ? sen : 0f);
+        Sfx.I.WaveNear(live && Level.FrontSpeed > 0f ? 1f - (Player.Position.x - Level.FrontX(clock)) / 14f : 0f);
+        Sfx.I.Motor(live && motor != null ? (1f - motor.Calm) * 0.9f : 0f);
     }
 
     void OnDestroy()
     {
-        if (PointerService.Claims == (System.Func<Vector2, bool>)TouchHitsSpeaker) PointerService.Claims = null;
-        if (app != null && app.Synth != null) app.Synth.SetMaster(0f);
-        if (Sfx.I != null) Sfx.I.EcoNear(0f);
+        if (app != null && app.Synth != null) app.Synth.Silence();
+        if (Sfx.I != null) Sfx.I.SilenceLoops();
+        if (Music.I != null) { Music.I.SetNoise(0f); Music.I.SetDuck(1f); }
     }
 }

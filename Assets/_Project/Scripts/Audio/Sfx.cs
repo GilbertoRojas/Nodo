@@ -1,57 +1,100 @@
 using UnityEngine;
 
-// Los efectos de sonido que sí son archivos (S1, S2, S5, S6 y S7 de la tabla C.5).
+// Los efectos de sonido. Un par de fuentes para los sonidos sueltos y una por cada sonido que se queda sonando.
 public class Sfx : MonoBehaviour
 {
     public static Sfx I;
 
-    AudioSource oneShots;
-    AudioSource ecoLoop;
-    AudioClip step, drag, click, ecoNear, ecoBurst;
-    float stepTimer;
+    AudioSource shots, shotsLow;
+    Loop eco, sentinel, wave, motor;
+    float stepTimer, railTimer;
+
+    class Loop
+    {
+        public AudioSource Source;
+        public float Target, Max;
+        public void Tick(float dt, float master)
+        {
+            float v = Mathf.Clamp01(Target) * Max * master;
+            Source.volume = Mathf.MoveTowards(Source.volume, v, dt * 1.6f);
+            if (Source.volume > 0.001f && !Source.isPlaying && Source.clip != null) Source.Play();
+            if (Source.volume <= 0.001f && Source.isPlaying) Source.Stop();
+        }
+    }
 
     void Awake()
     {
         I = this;
-        oneShots = gameObject.AddComponent<AudioSource>();
-        oneShots.playOnAwake = false;
-        ecoLoop = gameObject.AddComponent<AudioSource>();
-        ecoLoop.playOnAwake = false;
-        ecoLoop.loop = true;
-        ecoLoop.volume = 0f;
-        step = Res.Clip("Sfx/sfx_paso");
-        drag = Res.Clip("Sfx/sfx_arrastre");
-        click = Res.Clip("Sfx/sfx_bocina_afinada");
-        ecoNear = Res.Clip("Sfx/sfx_eco_cerca");
-        ecoBurst = Res.Clip("Sfx/sfx_eco_reventado");
-        if (ecoNear != null) { ecoLoop.clip = ecoNear; }
+        shots = Source(false);
+        shotsLow = Source(false);
+        eco = MakeLoop("eco_bucle", 0.55f);
+        sentinel = MakeLoop("centinela_bucle", 0.35f);
+        wave = MakeLoop("ola_bucle", 0.85f);
+        motor = MakeLoop("motor_bucle", 0.6f);
     }
 
-    void Play(AudioClip c, float v) { if (c != null) oneShots.PlayOneShot(c, v); }
+    AudioSource Source(bool loop)
+    {
+        var s = gameObject.AddComponent<AudioSource>();
+        s.playOnAwake = false;
+        s.loop = loop;
+        return s;
+    }
 
-    public void Click() { Play(click, 0.5f); }
-    public void Drag() { Play(drag, 0.5f); }
-    public void EcoBurst() { Play(ecoBurst, 0.8f); }
+    Loop MakeLoop(string clip, float max)
+    {
+        AudioSource s = Source(true);
+        s.clip = Res.Clip("Sfx/sfx_" + clip);
+        s.volume = 0f;
+        return new Loop { Source = s, Max = max };
+    }
+
+    static float Volume { get { return SaveSystem.Data.soundVolume; } }
+
+    public void Play(string name, float volume = 0.8f, float pitch = 1f)
+    {
+        AudioClip c = Res.Clip("Sfx/sfx_" + name);
+        if (c == null || Volume <= 0f) return;
+        AudioSource s = Mathf.Approximately(pitch, 1f) ? shots : shotsLow;
+        if (s == shotsLow) s.pitch = pitch;
+        s.PlayOneShot(c, volume * Volume);
+    }
+
+    public void Button() { Play("boton", 0.7f); Haptics.Tick(); }
+    public void Back() { Play("volver", 0.7f); Haptics.Tick(); }
+    public void Panel() { Play("panel", 0.6f); }
 
     // Pasos suaves mientras Sil camina en silencio.
-    public void Steps(bool walkingInSilence, float dt)
+    public void Steps(bool walking, float dt)
     {
-        if (!walkingInSilence) { stepTimer = 0.1f; return; }
+        if (!walking) { stepTimer = 0.08f; return; }
         stepTimer -= dt;
-        if (stepTimer <= 0f)
-        {
-            stepTimer = 0.32f;
-            Play(step, 0.35f);
-        }
+        if (stepTimer > 0f) return;
+        stepTimer = 0.27f;
+        Play("paso", 0.35f, Random.Range(0.92f, 1.1f));
     }
 
-    // Zumbido del eco más cercano: 0 lejos, 1 encima.
-    public void EcoNear(float closeness)
+    // El tictac de una bocina que corre por su riel.
+    public void Rail(float speed, float dt)
     {
-        if (ecoLoop.clip == null) return;
-        float v = Mathf.Clamp01(closeness) * 0.6f;
-        ecoLoop.volume = Mathf.MoveTowards(ecoLoop.volume, v, Time.unscaledDeltaTime * 2f);
-        if (ecoLoop.volume > 0.001f && !ecoLoop.isPlaying) ecoLoop.Play();
-        if (ecoLoop.volume <= 0.001f && ecoLoop.isPlaying) ecoLoop.Stop();
+        if (speed < 0.2f) { railTimer = 0f; return; }
+        railTimer -= dt * Mathf.Clamp(speed, 1f, 12f);
+        if (railTimer > 0f) return;
+        railTimer = 0.42f;
+        Play("riel", 0.4f);
+    }
+
+    // Los que se quedan sonando: 0 nada, 1 al máximo.
+    public void EcoNear(float v) { eco.Target = v; }
+    public void SentinelNear(float v) { sentinel.Target = v; }
+    public void WaveNear(float v) { wave.Target = v; }
+    public void Motor(float v) { motor.Target = v; }
+
+    public void SilenceLoops() { eco.Target = sentinel.Target = wave.Target = motor.Target = 0f; }
+
+    void Update()
+    {
+        float dt = Time.unscaledDeltaTime, v = Volume;
+        eco.Tick(dt, v); sentinel.Tick(dt, v); wave.Tick(dt, v); motor.Tick(dt, v);
     }
 }

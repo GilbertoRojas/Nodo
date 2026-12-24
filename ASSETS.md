@@ -1,38 +1,44 @@
 # Registro de recursos de Nodo
 
-Aquí está de dónde salió cada imagen y cada sonido del juego. Si agregas algo nuevo, ponle su fila desde ese momento.
+De dónde sale cada imagen, cada sonido y cada letra del juego. Si agregas algo, anótalo aquí el mismo día.
 
-## Imágenes del juego
+## Imágenes
 
-Todas se dibujan por código para Nodo, con licencia propia.
+Todas son originales del proyecto y se dibujan por código: cada script de `Herramientas/` genera una carpeta. Para cambiar una imagen se cambia el script y se vuelve a correr; así el juego entero conserva el mismo contorno, la misma luz y los mismos colores.
 
-| Carpeta | Archivos |
-|---------|----------|
-| Art/Resources | spr_sil, spr_bocina, spr_anillo, spr_eco, spr_salida, spr_motor, spr_particula, spr_marca, icon_app |
-| Art/Resources/UI | ui_tono_1, ui_tono_2, ui_tono_3, ui_tono_4, ui_fase_menos, ui_fase_mas, ui_ojo, ui_candado, ui_siguiente, ui_repetir, ui_pista, ui_joystick_base, ui_joystick_perilla, ui_medidor, ui_medidor_fondo, ui_sello_on, ui_sello_off, ui_radar_fondo |
-| Art/Resources/Habilidades | hab_espacial, hab_planeacion, hab_memoria, hab_ritmo, hab_flexibilidad, hab_control |
-| Art/Resources/Modos | modo_historia, modo_copia, modo_adivina, modo_bitacora, modo_mente |
-| Art/Resources/Bitacora | bit_01_silencio, bit_02_longitud, bit_03_interferencia, bit_04_zonas_muertas, bit_05_armonicos, bit_06_fase, bit_07_latido, bit_08_cancelacion, bit_bloqueada |
-| Art/Resources/Marca | logo_nodo, key_art_nodo, cartel_nodo |
+| Carpeta (en `Assets/_Project/Art/Resources`) | Qué contiene | Script |
+|---|---|---|
+| `Sil` | 8 cuerpos, 6 antenas y 6 miradas de Sil, en capas | `arte_sil.py` |
+| `Ecos` | 6 ecos con su cara y el centinela | `arte_piezas.py` |
+| `Piezas` | bocinas, motor, núcleo, salida, chispa, compuerta, muros, espejo y partículas | `arte_piezas.py` |
+| `UI` | íconos, botones, cajas, sellos y joystick | `arte_interfaz.py` |
+| `Marca` | logotipo | `arte_interfaz.py` |
+| `Historia` | 11 láminas del inicio, el intermedio y el final | `arte_historia.py` |
+| `Bitacora` | 16 tarjetas y la tarjeta cerrada | `arte_bitacora.py` |
+| `Art/Iconos` y `Tienda` | ícono de la app, portada y capturas de la tienda | `arte_tienda.py` |
 
-Se hacen con scripts de Python que usan figuras geométricas y la paleta del juego (5DCAA5, 285C50, D85A30, 378ADD, F1EFE8, FAC775 y fondo 111318). El ícono, el logo y la imagen principal usan el mismo cálculo de interferencia del juego para dibujar las franjas.
+El campo de ondas no es una imagen: lo dibuja la tarjeta gráfica con `NodoCampo.shader` y la cuenta de `NodoOnda.hlsl`.
 
-El logo, la imagen principal y el cartel usan la fuente Poppins, que tiene licencia SIL Open Font License y se puede usar en imágenes y en juegos.
+## Música y efectos
 
-## Sonidos
+También son originales del proyecto y se sintetizan con `Herramientas/audio.py`: 5 piezas que se repiten sin corte (menú, capítulo 1, capítulo 2, jefe y final) y 31 efectos. El tono de las bocinas y la alarma del aro no son archivos: los genera `NodoSynth.cs` mientras juegas.
 
-| Ref. | Archivo | Cómo se hizo | Licencia |
-|------|---------|--------------|----------|
-| S1 | sfx_paso | ruido filtrado y fade | propia |
-| S2 | sfx_arrastre | ruido filtrado y fade | propia |
-| S5 | sfx_bocina_afinada | tono seno | propia |
-| S6 | sfx_eco_cerca | ruido y tono en bucle | propia |
-| S7 | sfx_eco_reventado | ruido y fade | propia |
+| Carpeta (en `Assets/_Project/Audio/Resources`) | Formato |
+|---|---|
+| `Musica` | OGG, estéreo, 44 100 Hz |
+| `Sfx` | WAV, mono, 44 100 Hz |
 
-Todos son WAV de 44100 Hz, 16 bits, mono. S3 (aguante) y S8 (cancelación) no son archivos, los genera NodoSynth dentro del juego.
+## Letras
 
-## Dónde viven los archivos dentro de Unity
+| Letra | Dónde se usa | Licencia |
+|---|---|---|
+| Fredoka (Bold y SemiBold) | títulos y botones | SIL Open Font License 1.1 (`Fredoka-OFL.txt`) |
+| Poppins (Medium) | textos | SIL Open Font License 1.1 (`Poppins-OFL.txt`) |
 
-Las imágenes están en Assets/_Project/Art/Resources y los sonidos en Assets/_Project/Audio/Resources/Sfx, para que el juego las cargue por nombre con Resources.Load. Por eso no necesita prefabs ni arrastrar imágenes a mano en el Inspector: al darle Play en la escena Game todo se arma por código.
+Los archivos de licencia van junto a las letras, en `Art/Resources/Fuentes`.
 
-Si agregas una imagen nueva, ponla en esa carpeta, regístrala aquí y cárgala con Res.Sprite("nombre").
+## Cómo agregar un recurso
+
+1. Dibújalo o genéralo y guárdalo en su carpeta. `NodoImporter.cs` le pone solo los ajustes de importación.
+2. Cárgalo por nombre: `Res.Sprite("Piezas/chispa")`, `Res.World("Piezas/chispa", 1f)` o `Res.Clip("Sfx/sfx_chispa")`.
+3. Anótalo en este archivo.

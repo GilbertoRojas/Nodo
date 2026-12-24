@@ -1,51 +1,50 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-// Carga las imágenes y los sonidos desde las carpetas Resources:
-// Assets/_Project/Art/Resources y Assets/_Project/Audio/Resources.
-// Los sprites se crean aquí con su PPU, así no depende de cómo se importó cada imagen.
+// Carga y guarda en memoria las imágenes, los sonidos y los materiales que viven en las carpetas Resources.
+// Los sprites se arman aquí, por código, para controlar su tamaño exacto sin depender de los ajustes de importación.
 public static class Res
 {
+    static readonly Dictionary<string, Texture2D> textures = new Dictionary<string, Texture2D>();
     static readonly Dictionary<string, Sprite> sprites = new Dictionary<string, Sprite>();
     static readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
 
-    // PPU de la tabla C.1 de la guía. Las de interfaz usan 100.
-    public static float PpuFor(string path)
+    public static Texture2D Texture(string path)
     {
-        switch (path)
-        {
-            case "spr_sil": return 256f;
-            case "spr_bocina": return 320f;
-            case "spr_anillo": return 400f;
-            case "spr_eco": return 200f;
-            case "spr_salida": return 200f;
-            case "spr_motor": return 256f;
-            case "spr_particula": return 256f;
-            case "spr_marca": return 256f;
-            default: return 100f;
-        }
+        Texture2D t;
+        if (textures.TryGetValue(path, out t) && t != null) return t;
+        t = Resources.Load<Texture2D>(path);
+        if (t == null) Debug.LogWarning("Nodo: falta la imagen " + path);
+        textures[path] = t;
+        return t;
     }
 
-    public static Sprite Sprite(string path)
+    static Sprite Make(string key, string path, float pixelsPerUnit, Vector4 border)
     {
         Sprite s;
-        // Si Unity descargó el sprite (cambio de escena), el caché guarda un objeto destruido: se vuelve a cargar.
-        if (sprites.TryGetValue(path, out s) && s != null) return s;
-        Texture2D t = Resources.Load<Texture2D>(path);
-        if (t == null)
-        {
-            Debug.LogWarning("Nodo: no encontré la imagen " + path + " en Resources");
-            s = SpriteFactory.WhiteCentered();
-        }
-        else
-        {
-            t.wrapMode = TextureWrapMode.Clamp;
-            s = UnityEngine.Sprite.Create(t, new Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.5f),
-                                          PpuFor(path), 0, SpriteMeshType.FullRect);
-            s.name = path;
-        }
-        sprites[path] = s;
+        if (sprites.TryGetValue(key, out s) && s != null) return s;
+        Texture2D t = Texture(path);
+        if (t == null) return null;
+        s = UnityEngine.Sprite.Create(t, new Rect(0, 0, t.width, t.height), new Vector2(0.5f, 0.5f), pixelsPerUnit, 0, SpriteMeshType.FullRect, border);
+        s.name = path;
+        sprites[key] = s;
         return s;
+    }
+
+    // Para la interfaz: 100 pixeles por unidad, que es lo que espera el Canvas.
+    public static Sprite Sprite(string path) { return Make(path, path, 100f, Vector4.zero); }
+
+    // Para el mundo: un sprite que mide "width" unidades de ancho.
+    public static Sprite World(string path, float width)
+    {
+        Texture2D t = Texture(path);
+        return t == null ? null : Make(path + "@" + width.ToString("0.###"), path, t.width / width, Vector4.zero);
+    }
+
+    // Una caja que se estira en nueve partes: las esquinas no se deforman. border va en pixeles de la imagen.
+    public static Sprite Sliced(string path, float border, float pixelsPerUnit = 100f)
+    {
+        return Make(path + "#" + border + "/" + pixelsPerUnit, path, pixelsPerUnit, Vector4.one * border);
     }
 
     public static AudioClip Clip(string path)
@@ -53,8 +52,18 @@ public static class Res
         AudioClip c;
         if (clips.TryGetValue(path, out c) && c != null) return c;
         c = Resources.Load<AudioClip>(path);
-        if (c == null) Debug.LogWarning("Nodo: no encontré el sonido " + path + " en Resources");
+        if (c == null) Debug.LogWarning("Nodo: falta el sonido " + path);
         clips[path] = c;
         return c;
     }
+
+    // Un material nuevo a partir de un shader de la carpeta Shaders.
+    public static Material Material(string shader)
+    {
+        Shader s = Resources.Load<Shader>("Shaders/" + shader);
+        if (s == null) { Debug.LogError("Nodo: falta el shader " + shader); return null; }
+        return new Material(s);
+    }
+
+    public static Font Font(string name) { return Resources.Load<Font>("Fuentes/" + name); }
 }

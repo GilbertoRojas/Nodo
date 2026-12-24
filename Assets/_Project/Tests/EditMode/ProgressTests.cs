@@ -4,11 +4,7 @@ using Nodo.Core;
 public class ProgressTests
 {
     [Test]
-    public void SinReiniciosYBajoLaMetaDaTresSellos()
-    {
-        int s = Seals.Compute(0, 1, 1, 50f, 30f);
-        Assert.AreEqual(3, Seals.Count(s));
-    }
+    public void SinReiniciosYBajoLaMetaDaTresSellos() { Assert.AreEqual(3, Seals.Count(Seals.Compute(0, 1, 1, 50f, 30f))); }
 
     [Test]
     public void UnReinicioQuitaSinRuido()
@@ -39,8 +35,34 @@ public class ProgressTests
     }
 
     [Test]
-    public void CadaNivelMarcaHabilidades()
+    public void ElJefeConservaLosAjustesDeCadaEtapa()
     {
-        foreach (LevelDef lv in Levels.All) Assert.AreNotEqual(Skill.None, lv.Skills);
+        var t = new PlayTracker();
+        t.StartAttempt(4, 30f);
+        t.Count();
+        Assert.AreEqual(5, t.Adjustments);
+        Assert.AreEqual(30f, t.AttemptTime, 0.001f);
+    }
+
+    [Test]
+    public void CadaNivelMarcaHabilidadesYLasSeisSeUsan()
+    {
+        Skill all = Skill.None;
+        foreach (LevelDef lv in Levels.All) { Assert.AreNotEqual(Skill.None, lv.Skills); all |= lv.Skills; }
+        for (int i = 0; i < Skills.Count; i++) Assert.IsTrue(Skills.Has(all, i), Skills.Names[i]);
+    }
+
+    [Test]
+    public void ElTallerTieneUnaPiezaGratisPorCategoria()
+    {
+        Assert.AreEqual(Catalog.Categories, Catalog.Items.Length);
+        foreach (Item[] c in Catalog.Items) Assert.AreEqual(0, c[0].Price);
+    }
+
+    [Test]
+    public void LaHistoriaPagaMasDeLaMitadDelTaller()
+    {
+        Assert.Greater(Rewards.StoryTotal(Levels.Count) * 2, Catalog.TotalPrice());
+        Assert.LessOrEqual(Rewards.Tide(500), 20);
     }
 }

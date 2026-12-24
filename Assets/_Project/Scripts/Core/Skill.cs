@@ -12,7 +12,7 @@ namespace Nodo.Core
         Memoria = 4,
         Ritmo = 8,
         Flexibilidad = 16,
-        Control = 32
+        Reflejos = 32
     }
 
     public static class Skills
@@ -22,17 +22,17 @@ namespace Nodo.Core
         public static readonly Skill[] All =
         {
             Skill.Espacial, Skill.Planeacion, Skill.Memoria,
-            Skill.Ritmo, Skill.Flexibilidad, Skill.Control
+            Skill.Ritmo, Skill.Flexibilidad, Skill.Reflejos
         };
 
         public static readonly string[] Names =
         {
-            "Visión espacial", "Planeación", "Memoria", "Ritmo", "Flexibilidad", "Control"
+            "Visión espacial", "Planeación", "Memoria", "Ritmo", "Flexibilidad", "Reflejos"
         };
 
         public static readonly string[] Icons =
         {
-            "hab_espacial", "hab_planeacion", "hab_memoria", "hab_ritmo", "hab_flexibilidad", "hab_control"
+            "hab_espacial", "hab_planeacion", "hab_memoria", "hab_ritmo", "hab_flexibilidad", "hab_reflejos"
         };
 
         public static bool Has(Skill set, int index)

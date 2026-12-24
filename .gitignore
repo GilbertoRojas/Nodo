@@ -31,3 +31,12 @@ ignore.conf
 
 # Documentos de la escuela, no van al repo
 Archivos Word y Exel/
+
+# Lo que sale al compilar
+Compilados/
+
+# Python
+__pycache__/
+
+# Resultados temporales de las pruebas de Unity
+Assets/Resources/PerformanceTestRun*.json*

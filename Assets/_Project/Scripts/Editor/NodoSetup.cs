@@ -1,22 +1,23 @@
 #if UNITY_EDITOR
 using System.IO;
+using System.Linq;
 using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
 using UnityEngine;
 
-// Menú Nodo en la barra de Unity. Deja listos los ajustes de compilación de Windows y Android
-// y los ajustes de importación de las imágenes y sonidos.
+// Menú Nodo en la barra de Unity: deja listos los ajustes de Windows y Android y compila para el celular o para la tienda.
 public static class NodoSetup
 {
-    const string ArtRoot = "Assets/_Project/Art/Resources";
-    const string AudioRoot = "Assets/_Project/Audio/Resources";
+    const string Icons = "Assets/_Project/Art/Iconos/";
+    public const int VersionCode = 2;   // para la tienda: hay que subirlo de uno en uno en cada versión publicada
 
-    [MenuItem("Nodo/Preparar proyecto para compilar")]
+    [MenuItem("Nodo/1. Preparar proyecto para compilar", false, 1)]
     public static void PrepareBuild()
     {
-        PlayerSettings.companyName = "Gilberto";
+        PlayerSettings.companyName = "Gilberto Rojas";
         PlayerSettings.productName = "Nodo";
         PlayerSettings.bundleVersion = NodoApp.Version;
-
         // solo la escena Game: todo lo demás se arma por código al darle Play
         EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene("Assets/_Project/Scenes/Game.unity", true) };
 
@@ -27,66 +28,139 @@ public static class NodoSetup
         PlayerSettings.allowedAutorotateToPortrait = false;
         PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
 
-        PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Android, "com.gilberto.nodo");
+        NamedBuildTarget android = NamedBuildTarget.Android;
+        PlayerSettings.SetApplicationIdentifier(android, "com.gilberto.nodo");
+        PlayerSettings.Android.bundleVersionCode = VersionCode;
+        PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel26;
+        PlayerSettings.Android.targetSdkVersion = AndroidSdkVersions.AndroidApiLevelAuto; // la más nueva instalada (la tienda pide 36 o más)
+        PlayerSettings.SetScriptingBackend(android, ScriptingImplementation.IL2CPP);
+        PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+        PlayerSettings.SetManagedStrippingLevel(android, ManagedStrippingLevel.Low);
+        PlayerSettings.Android.renderOutsideSafeArea = true;
+        PlayerSettings.Android.forceInternetPermission = false;
 
-        Texture2D icon = AssetDatabase.LoadAssetAtPath<Texture2D>(ArtRoot + "/icon_app.png");
-        if (icon != null) PlayerSettings.SetIcons(UnityEditor.Build.NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+        // pantalla de carga con los colores del juego
+        PlayerSettings.SplashScreen.backgroundColor = new Color(0.043f, 0.059f, 0.110f);
+        PlayerSettings.SplashScreen.unityLogoStyle = PlayerSettings.SplashScreen.UnityLogoStyle.LightOnDark;
 
+        PlayerSettings.runInBackground = false;
         PlayerSettings.fullScreenMode = FullScreenMode.Windowed;
         PlayerSettings.defaultScreenWidth = 1600;
         PlayerSettings.defaultScreenHeight = 900;
         PlayerSettings.resizableWindow = true;
 
+        ApplyIcons();
+        HiddenSettings();
         AssetDatabase.SaveAssets();
-        Debug.Log("Nodo: proyecto listo para compilar (escena Game, horizontal, ícono y nombre).");
+        Debug.Log("Nodo: proyecto listo para compilar (escena Game, horizontal, versión " + NodoApp.Version + ", código " + VersionCode + ").");
     }
 
-    [MenuItem("Nodo/Aplicar ajustes de importación")]
-    public static void ApplyImportSettings()
+    static Texture2D Icon(string n) { return AssetDatabase.LoadAssetAtPath<Texture2D>(Icons + n + ".png"); }
+
+    // El ícono normal y el adaptable de Android (fondo y figura por separado, para que el teléfono le dé su forma).
+    static void ApplyIcons()
     {
-        int n = 0;
-        foreach (string guid in AssetDatabase.FindAssets("t:Texture2D", new[] { ArtRoot }))
+        Texture2D full = Icon("icono"), back = Icon("icono_fondo"), front = Icon("icono_figura");
+        if (full == null) { Debug.LogWarning("Nodo: faltan los íconos en " + Icons); return; }
+        PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { full }, IconKind.Any);
+        foreach (PlatformIconKind kind in PlayerSettings.GetSupportedIconKinds(NamedBuildTarget.Android))
         {
-            string path = AssetDatabase.GUIDToAssetPath(guid);
-            var ti = AssetImporter.GetAtPath(path) as TextureImporter;
-            if (ti == null) continue;
-            ti.textureType = TextureImporterType.Sprite;
-            ti.spriteImportMode = SpriteImportMode.Single;
-            ti.mipmapEnabled = false;
-            ti.filterMode = FilterMode.Bilinear;
-            ti.textureCompression = TextureImporterCompression.Uncompressed;
-            ti.alphaIsTransparency = true;
-            ti.maxTextureSize = path.Contains("Marca") ? 2048 : 1024;
-            ti.SaveAndReimport();
-            n++;
+            PlatformIcon[] icons = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, kind);
+            foreach (PlatformIcon i in icons)
+            {
+                if (i.minLayerCount >= 2 && back != null && front != null) i.SetTextures(new[] { back, front });
+                else i.SetTextures(new[] { full });
+            }
+            PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, kind, icons);
         }
-        foreach (string guid in AssetDatabase.FindAssets("t:AudioClip", new[] { AudioRoot }))
-        {
-            string path = AssetDatabase.GUIDToAssetPath(guid);
-            var ai = AssetImporter.GetAtPath(path) as AudioImporter;
-            if (ai == null) continue;
-            ai.forceToMono = true;
-            AudioImporterSampleSettings s = ai.defaultSampleSettings;
-            s.loadType = AudioClipLoadType.DecompressOnLoad;
-            ai.defaultSampleSettings = s;
-            ai.SaveAndReimport();
-            n++;
-        }
-        Debug.Log("Nodo: ajustes de importación aplicados a " + n + " archivos.");
     }
 
-    [MenuItem("Nodo/Abrir la carpeta del guardado")]
-    public static void OpenSaveFolder()
+    // Ajustes que Unity no ofrece por código: entrada clásica ("Both" da advertencias en Android)
+    // y nada de estadísticas, porque el juego promete no mandar datos.
+    static void HiddenSettings()
     {
-        EditorUtility.RevealInFinder(Path.Combine(Application.persistentDataPath, "nodo_save.json"));
+        Object ps = AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset").FirstOrDefault();
+        if (ps == null) return;
+        var so = new SerializedObject(ps);
+        Set(so, "activeInputHandler", 0);
+        Set(so, "submitAnalytics", 0);
+        so.ApplyModifiedPropertiesWithoutUndo();
     }
 
-    [MenuItem("Nodo/Borrar el guardado")]
+    static void Set(SerializedObject so, string name, int value)
+    {
+        SerializedProperty p = so.FindProperty(name);
+        if (p == null) return;
+        if (p.propertyType == SerializedPropertyType.Boolean) p.boolValue = value != 0;
+        else p.intValue = value;
+    }
+
+    [MenuItem("Nodo/2. Compilar APK para probar en el celular", false, 2)]
+    public static void BuildApk()
+    {
+        PrepareBuild();
+        EditorUserBuildSettings.buildAppBundle = false;
+        Build("Compilados/Nodo.apk");
+    }
+
+    [MenuItem("Nodo/3. Compilar AAB para Play Store", false, 3)]
+    public static void BuildAab()
+    {
+        PrepareBuild();
+        if (!PlayerSettings.Android.useCustomKeystore)
+        {
+            EditorUtility.DisplayDialog("Falta tu firma", "Para la tienda el archivo debe ir firmado con tu propia llave.\n\nAbre Edit > Project Settings > Player > Android > Publishing Settings, crea tu keystore y vuelve a intentarlo.\n\nGuarda ese archivo y su contraseña en un lugar seguro: sin ellos no podrás actualizar el juego.", "Entendido");
+            SettingsService.OpenProjectSettings("Project/Player");
+            return;
+        }
+        EditorUserBuildSettings.buildAppBundle = true;
+        Build("Compilados/Nodo.aab");
+        EditorUserBuildSettings.buildAppBundle = false;
+    }
+
+    static void Build(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        BuildReport r = BuildPipeline.BuildPlayer(new BuildPlayerOptions
+        {
+            scenes = new[] { "Assets/_Project/Scenes/Game.unity" }, locationPathName = path, target = BuildTarget.Android, options = BuildOptions.None
+        });
+        if (r.summary.result == BuildResult.Succeeded)
+        {
+            Debug.Log("Nodo: listo " + path + ", " + (new FileInfo(path).Length / 1048576f).ToString("0.0") + " MB");
+            EditorUtility.RevealInFinder(path);
+        }
+        else Debug.LogError("Nodo: no se pudo compilar, revisa los errores de arriba.");
+    }
+
+    [MenuItem("Nodo/Reimportar arte y sonido", false, 40)]
+    public static void Reimport()
+    {
+        AssetDatabase.ImportAsset("Assets/_Project/Art", ImportAssetOptions.ImportRecursive | ImportAssetOptions.ForceUpdate);
+        AssetDatabase.ImportAsset("Assets/_Project/Audio", ImportAssetOptions.ImportRecursive | ImportAssetOptions.ForceUpdate);
+        Debug.Log("Nodo: arte y sonido reimportados.");
+    }
+
+    static string SavePath { get { return Path.Combine(Application.persistentDataPath, "nodo_save.json"); } }
+
+    [MenuItem("Nodo/Guardado/Abrir su carpeta", false, 41)]
+    public static void OpenSaveFolder() { EditorUtility.RevealInFinder(SavePath); }
+
+    [MenuItem("Nodo/Guardado/Borrarlo (empezar de cero)", false, 42)]
     public static void DeleteSave()
     {
-        string p = Path.Combine(Application.persistentDataPath, "nodo_save.json");
-        if (File.Exists(p)) File.Delete(p);
-        Debug.Log("Nodo: guardado borrado.");
+        if (File.Exists(SavePath)) File.Delete(SavePath);
+        Debug.Log("Nodo: guardado borrado. La próxima vez sale la historia desde el inicio.");
+    }
+
+    [MenuItem("Nodo/Guardado/Abrir todos los niveles", false, 43)]
+    public static void UnlockAll()
+    {
+        SaveSystem.Load();
+        SaveSystem.Data.unlocked = SaveSystem.LevelCount;
+        SaveSystem.Data.introSeen = true;
+        SaveSystem.Save();
+        Debug.Log("Nodo: los 16 niveles quedaron abiertos para probar.");
     }
 }
 #endif

@@ -4,40 +4,34 @@ using UnityEngine;
 using UnityEngine.UI;
 using Nodo.Core;
 
-// Copia la onda. El juego genera un patrón de silencio a partir de una semilla y lo dibuja como contorno.
-// El jugador mueve, afina y desfasa sus dos bocinas hasta que su silencio coincide.
-// Se gana al sostener 90 % de coincidencia medio segundo. El reto del día usa la fecha como semilla.
+// Copia la onda. Se genera un patrón de silencio a partir de una semilla y se dibuja como contorno.
+// El jugador mueve, afina y desfasa sus dos bocinas hasta que su silencio cae justo adentro.
+// Se gana al sostener 90 % de coincidencia medio segundo. El reto del día usa la fecha como semilla: es el mismo para todos.
 public class ChallengeController : MonoBehaviour
 {
     NodoApp app;
     RectTransform ui;
-    FieldRenderer field;
-    TargetRenderer target;
+    FieldView field;
+    TargetView target;
     Challenge challenge;
-    bool daily;
+    SpeakerPicker picker;
     readonly List<SpeakerController> speakers = new List<SpeakerController>();
-    SpeakerController selected;
     readonly PlayTracker tracker = new PlayTracker();
-    TuningPanel tuning;
-
+    bool daily, solved, paused;
     double clock;
-    float hold;
-    float match, matchShown;
-    bool solved;
+    float hold, match, shown, solvedT;
     int hints;
-
     Image meter;
-    Text percent, info, timeLabel, hintText;
-    GameObject winPanel;
+    Text percent, info, tip;
+    CanvasGroup tipGroup;
+    float tipT;
 
     public static ChallengeController Create(NodoApp app, Transform root, RectTransform ui, bool daily, ChallengeDifficulty difficulty)
     {
         var go = new GameObject("Copia la onda");
         go.transform.SetParent(root, false);
         var c = go.AddComponent<ChallengeController>();
-        c.app = app;
-        c.ui = ui;
-        c.daily = daily;
+        c.app = app; c.ui = ui; c.daily = daily;
         c.Build(daily ? SaveSystem.TodaySeed() : Environment.TickCount & 0x7fffffff, difficulty);
         return c;
     }
@@ -45,241 +39,156 @@ public class ChallengeController : MonoBehaviour
     void Build(int seed, ChallengeDifficulty difficulty)
     {
         challenge = ChallengeGenerator.Generate(seed, difficulty);
-
-        var f = new GameObject("Campo");
-        f.transform.SetParent(transform, false);
-        f.AddComponent<SpriteRenderer>();
-        field = f.AddComponent<FieldRenderer>();
-
-        var t = new GameObject("Objetivo");
-        t.transform.SetParent(transform, false);
-        t.AddComponent<SpriteRenderer>();
-        target = t.AddComponent<TargetRenderer>();
-        target.Init(field.Field.Cols, field.Field.Rows);
-        target.Target.SetEmitter(0, challenge.Target(0));
-        target.Target.SetEmitter(1, challenge.Target(1));
+        app.Rig.Fit(16f, null);
+        field = FieldView.Create(transform, app.Cam, daily ? DateTime.Now.DayOfYear % FieldTheme.Count : (int)difficulty);
+        target = TargetView.Create(transform, app.Cam, field.Field, Color.white);
+        for (int i = 0; i < 2; i++) target.Target.SetEmitter(i, challenge.Target(i));
         target.Target.SetEmitterCount(2);
-
         for (int i = 0; i < 2; i++)
         {
             SpeakerController s = SpeakerController.Create(transform, challenge.Speakers[i], "Bocina " + (i + 1));
             s.Configure(true, challenge.CanTune, challenge.CanPhase);
-            s.Adjusted += (sp, kind) =>
-            {
-                tracker.Count();
-                if (kind != "mover" && Sfx.I != null) Sfx.I.Click();
-                UpdateInfo();
-            };
+            s.Adjusted += (sp, kind) => { tracker.Count(); SpeakerPicker.Feedback(sp, kind); RefreshInfo(); };
             speakers.Add(s);
         }
         field.Field.SetEmitterCount(2);
-        PointerService.RightHalfOnly = false;
+        PointerService.Reset();
         tracker.StartAttempt();
         BuildUI();
+        field.Reveal(Vector2.zero, 14f);
+        if (Music.I != null) Music.I.Play("capitulo1");
+        if (!SaveSystem.Data.challengeHelpSeen) ShowHelp();
     }
+
+    static string NameOf(ChallengeDifficulty d) { return d == ChallengeDifficulty.Facil ? "Fácil" : d == ChallengeDifficulty.Medio ? "Medio" : "Difícil"; }
 
     void BuildUI()
     {
-        string title = daily ? "Reto del día · " + DateTime.Now.ToString("dd/MM") : "Reto libre · " + DifficultyName(challenge.Difficulty);
-        UIKit.Label(ui, title, 40, UIKit.Bone, TextAnchor.MiddleCenter, new Vector2(0.5f, 1f), new Vector2(0f, -45f), new Vector2(1000f, 60f));
-        UIKit.Label(ui, "Copia el contorno: mueve tus bocinas hasta que tu silencio quede justo adentro.", 26, UIKit.Muted, TextAnchor.MiddleCenter,
-                    new Vector2(0.5f, 1f), new Vector2(0f, -95f), new Vector2(1300f, 40f));
-        string can = "Aquí puedes: mover" + (challenge.CanTune ? " · cambiar tono" : "") + (challenge.CanPhase ? " · cambiar desfase" : "")
-                     + (app.IsTouch ? "   (toca una bocina para ver sus botones)" : "   (clic en una bocina: 1 a 4 tono, Q y E desfase)");
-        UIKit.Label(ui, can, 24, UIKit.Yellow, TextAnchor.MiddleCenter, new Vector2(0.5f, 1f), new Vector2(0f, -132f), new Vector2(1500f, 36f));
+        UIKit.RoundButton(ui, "ic_izq", UIKit.Alpha(UIKit.Panel, 0.92f), UIKit.Bone, () => app.ShowModes(), UIKit.TopLeft, new Vector2(66f, -56f), 88f, true);
+        UIKit.Shade(UIKit.Title(ui, daily ? "Reto del día · " + DateTime.Now.ToString("dd/MM") : "Copia la onda · " + NameOf(challenge.Difficulty), 36, UIKit.Bone, TextAnchor.MiddleLeft, UIKit.TopLeft, new Vector2(484f, -38f), new Vector2(700f, 50f)));
+        info = UIKit.Shade(UIKit.Label(ui, "", 25, UIKit.Muted, TextAnchor.MiddleLeft, UIKit.TopLeft, new Vector2(484f, -78f), new Vector2(700f, 40f)));
 
-        Image back = UIKit.Image(ui, "Medidor fondo", Res.Sprite("UI/ui_medidor_fondo"), Color.white);
-        UIKit.Place(back.rectTransform, new Vector2(0f, 1f), new Vector2(120f, -120f), new Vector2(180f, 180f));
-        meter = UIKit.Image(ui, "Medidor", Res.Sprite("UI/ui_medidor"), Color.white);
-        UIKit.Place(meter.rectTransform, new Vector2(0f, 1f), new Vector2(120f, -120f), new Vector2(180f, 180f));
+        // medidor de coincidencia
+        RectTransform m = UIKit.Place(UIKit.Node(ui, "Medidor"), UIKit.Top, new Vector2(0f, -70f), new Vector2(140f, 140f));
+        Image bg = UIKit.Image(m, "Fondo", Res.Sprite("UI/circulo"), UIKit.Alpha(UIKit.Ink, 0.92f));
+        UIKit.Stretch(bg.rectTransform);
+        Image tr = UIKit.Image(m, "Riel", Res.Sprite("UI/medidor"), UIKit.PanelLight);
+        UIKit.Stretch(tr.rectTransform);
+        meter = UIKit.Image(m, "Aro", Res.Sprite("UI/medidor"), UIKit.Mint);
+        UIKit.Stretch(meter.rectTransform);
         meter.type = Image.Type.Filled;
         meter.fillMethod = Image.FillMethod.Radial360;
         meter.fillOrigin = (int)Image.Origin360.Top;
-        meter.fillClockwise = true;
-        percent = UIKit.Label(ui, "0%", 40, UIKit.Bone, TextAnchor.MiddleCenter, new Vector2(0f, 1f), new Vector2(120f, -120f), new Vector2(170f, 60f));
-        info = UIKit.Label(ui, "", 28, UIKit.Bone, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(340f, -250f), new Vector2(560f, 90f));
-        timeLabel = UIKit.Label(ui, "", 28, UIKit.Muted, TextAnchor.UpperLeft, new Vector2(0f, 1f), new Vector2(340f, -300f), new Vector2(560f, 40f));
-        hintText = UIKit.Label(ui, "", 28, UIKit.Yellow, TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0f, 200f), new Vector2(1300f, 50f));
+        percent = UIKit.Strong(m, "0", 40, UIKit.Bone, TextAnchor.MiddleCenter, UIKit.Center, Vector2.zero, new Vector2(120f, 60f));
 
-        UIKit.IconButton(ui, Res.Sprite("UI/ui_pista"), "Pista", 24, Hint, new Vector2(1f, 1f), new Vector2(-300f, -70f), 76f);
-        UIKit.IconButton(ui, Res.Sprite("UI/ui_repetir"), "Reiniciar", 24, Retry, new Vector2(1f, 1f), new Vector2(-180f, -70f), 76f);
-        UIKit.TextButton(ui, "Menú", 36, () => app.ShowMenu(), new Vector2(1f, 1f), new Vector2(-65f, -55f), new Vector2(120f, 60f));
+        UIKit.RoundButton(ui, "ic_pista", UIKit.Amber, UIKit.Ink, Hint, UIKit.TopRight, new Vector2(-66f, -56f), 88f);
+        UIKit.RoundButton(ui, "ic_reiniciar", UIKit.Alpha(UIKit.Panel, 0.92f), UIKit.Bone, Retry, UIKit.TopRight, new Vector2(-168f, -56f), 88f);
+        UIKit.RoundButton(ui, "ic_info", UIKit.Alpha(UIKit.Panel, 0.92f), UIKit.Bone, ShowHelp, UIKit.TopRight, new Vector2(-270f, -56f), 88f);
 
-        tuning = TuningPanel.Create(ui);
-        UpdateInfo();
+        Image tb = UIKit.Box(ui, "Pista", "caja_plana", 40f, UIKit.Alpha(UIKit.Ink, 0.88f), 0.9f);
+        UIKit.Place(tb.rectTransform, UIKit.Center, new Vector2(0f, 330f), new Vector2(1180f, 84f));
+        tipGroup = UIKit.Group(tb.gameObject);
+        tipGroup.alpha = 0f; tipGroup.blocksRaycasts = false;
+        tip = UIKit.Fit(UIKit.Label(tb.transform, "", 30, UIKit.Bone, TextAnchor.MiddleCenter, UIKit.Center, Vector2.zero, new Vector2(1120f, 76f)), 18);
+        picker = new SpeakerPicker(speakers, app.Cam, TuningPanel.Create(ui), app.IsTouch);
+        RefreshInfo();
     }
 
-    static string DifficultyName(ChallengeDifficulty d)
+    void ShowHelp()
     {
-        return d == ChallengeDifficulty.Facil ? "Fácil" : (d == ChallengeDifficulty.Medio ? "Medio" : "Difícil");
+        paused = true;
+        SaveSystem.Data.challengeHelpSeen = true;
+        SaveSystem.Save();
+        string can = challenge.CanPhase ? "Arrastra las bocinas por su riel. Tócalas para cambiar su tono y su desfase." : "Arrastra las dos bocinas por su riel.";
+        app.ShowHelp("Copia la onda", "ic_copia", UIKit.Amber, new[]
+        {
+            "La línea de guiones blancos es el canal que hay que copiar.",
+            can,
+            "Cuando tu canal de luz quede justo dentro de la línea, el medidor llega a 90 % y ganas."
+        }, () => paused = false);
     }
 
-    void UpdateInfo()
-    {
-        info.text = "Ajustes " + tracker.Adjustments + "  ·  meta " + challenge.Par + (hints > 0 ? "  ·  pistas " + hints : "");
-    }
+    void Tip(string s, float time = 5f) { tip.text = s; tipT = time; }
+    void RefreshInfo() { info.text = "Ajustes " + tracker.Adjustments + "  ·  meta " + challenge.Par + "  ·  " + UIKit.Seconds(tracker.AttemptTime) + (hints > 0 ? "  ·  pistas " + hints : ""); }
 
     void Update()
     {
-        float dt = Mathf.Min(Time.deltaTime, 0.05f);
-        if (!solved)
-        {
-            clock += dt;
-            tracker.Tick(dt);
-            HandleInput();
-        }
+        float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+        if (!solved && !paused) { clock += dt; tracker.Tick(dt); picker.Tick(); RefreshInfo(); if (Input.GetKeyDown(KeyCode.R)) Retry(); }
         WaveField f = field.Field;
-        for (int i = 0; i < 2; i++) f.SetEmitter(i, speakers[i].State);
-        field.Redraw(clock);
+        for (int i = 0; i < 2; i++) { speakers[i].Animate(clock, f.Settings.BeatHz, dt); f.SetEmitter(i, speakers[i].State); if (speakers[i].Dragging && Sfx.I != null) Sfx.I.Rail(speakers[i].RailSpeed, dt); }
+        field.Redraw(clock, true);
+        target.Alpha = Mathf.MoveTowards(target.Alpha, solved ? 0f : 1f, dt * 2f);
         target.Redraw(clock);
         match = PatternMatcher.Match(f.Envelope, target.Target.Envelope, f.Settings.EdgeMax);
-        matchShown = Mathf.MoveTowards(matchShown, match, dt * 2f);
-        meter.fillAmount = matchShown;
-        meter.color = match >= ChallengeGenerator.MatchToWin ? UIKit.Yellow : Color.white;
-        percent.text = Mathf.RoundToInt(matchShown * 100f) + "%";
-        if (!solved) timeLabel.text = "Tiempo " + UIKit.Seconds(tracker.AttemptTime);
+        shown = Mathf.Lerp(shown, match, 1f - Mathf.Exp(-dt * 9f));
+        bool ok = match >= ChallengeGenerator.MatchToWin;
+        meter.fillAmount = shown;
+        meter.color = ok ? UIKit.Amber : Color.Lerp(UIKit.Coral, UIKit.Mint, Mathf.InverseLerp(0.4f, 0.88f, shown));
+        percent.text = Mathf.RoundToInt(shown * 100f).ToString();
+        tipT = Mathf.Max(0f, tipT - dt);
+        tipGroup.alpha = Mathf.MoveTowards(tipGroup.alpha, tipT > 0f ? 1f : 0f, dt * 5f);
 
-        if (!solved)
+        if (!solved && !paused)
         {
-            bool dragging = selected != null && selected.Dragging;
-            hold = match >= ChallengeGenerator.MatchToWin && !dragging ? hold + dt : 0f;
+            hold = ok && !picker.Dragging ? hold + dt : 0f;
             if (hold >= ChallengeGenerator.HoldToWin) Win();
         }
+        else if (solved) { float b = solvedT; solvedT += dt; if (b < 0.9f && solvedT >= 0.9f) ShowWin(); }
 
         // entre más cerca, más se calla
         app.Synth.SetCount(2);
         for (int i = 0; i < 2; i++) app.Synth.SetVoice(i, 110f * speakers[i].Harmonic, 1f);
-        app.Synth.SetMaster(solved ? 0f : (1f - match) * 0.35f);
+        app.Synth.SetMaster(solved || paused ? 0f : (1f - match) * 0.30f);
     }
 
-    void HandleInput()
-    {
-        PointerService.Pointer p = PointerService.Read();
-        Vector2 world = app.Cam.ScreenToWorldPoint(p.Screen);
-        if (p.Down && !p.StartedOverUI)
-        {
-            SpeakerController pick = null;
-            float best = app.IsTouch ? 1.3f : 0.9f;
-            foreach (SpeakerController s in speakers)
-            {
-                float d = Vector2.Distance(world, s.transform.position);
-                if (d < best) { best = d; pick = s; }
-            }
-            Select(pick);
-            if (selected != null) { selected.BeginDrag(); if (Sfx.I != null) Sfx.I.Drag(); }
-        }
-        if (selected != null)
-        {
-            if (p.Held && selected.Dragging) selected.DragTo(world);
-            if (p.Up) selected.EndDrag();
-            if (Input.GetKeyDown(KeyCode.Alpha1)) selected.SetHarmonic(1);
-            if (Input.GetKeyDown(KeyCode.Alpha2)) selected.SetHarmonic(2);
-            if (Input.GetKeyDown(KeyCode.Alpha3)) selected.SetHarmonic(3);
-            if (Input.GetKeyDown(KeyCode.Alpha4)) selected.SetHarmonic(4);
-            if (Input.GetKeyDown(KeyCode.Q)) selected.ChangePhase(-1);
-            if (Input.GetKeyDown(KeyCode.E)) selected.ChangePhase(1);
-        }
-        if (Input.GetKeyDown(KeyCode.Tab)) Select(speakers[selected == speakers[0] ? 1 : 0]);
-        if (Input.GetKeyDown(KeyCode.R)) Retry();
-    }
-
-    void Select(SpeakerController s)
-    {
-        if (selected != null && selected != s) selected.EndDrag();
-        selected = s;
-        foreach (SpeakerController sp in speakers) sp.SetSelected(sp == selected);
-        tuning.Show(selected);
-    }
-
-    // Marca en su riel dónde va la bocina que más lejos está, o dice qué le falta.
+    // Marca en su riel dónde va la bocina que está mal, o dice qué le falta.
     void Hint()
     {
         if (solved) return;
         hints++;
-        UpdateInfo();
-        for (int i = 0; i < 2; i++)
-        {
-            SpeakerController s = speakers[i];
-            if (s.Notch != challenge.TargetNotch[i])
-            {
-                s.ShowHint(Challenge.NotchT(challenge.TargetNotch[i]));
-                hintText.text = "La marca muestra dónde va la bocina " + (i + 1) + ".";
-                return;
-            }
-        }
-        for (int i = 0; i < 2; i++)
-        {
-            if (speakers[i].Harmonic != challenge.TargetH[i])
-            {
-                hintText.text = "Las posiciones ya están. Prueba otro tono en la bocina " + (i + 1) + ".";
-                return;
-            }
-        }
-        if (challenge.CanPhase)
-        {
-            for (int i = 0; i < 2; i++)
-            {
-                if (speakers[i].PhaseStep != challenge.TargetPh[i])
-                {
-                    hintText.text = "Posiciones y tonos ya están. Ajusta el desfase de la bocina " + (i + 1) + ".";
-                    return;
-                }
-            }
-        }
-        hintText.text = "Ya está todo en su lugar. Suelta la bocina y espera a que el medidor se llene.";
+        RefreshInfo();
+        for (int i = 0; i < 2; i++) if (speakers[i].Notch != challenge.TargetNotch[i]) { speakers[i].ShowHint(Challenge.NotchT(challenge.TargetNotch[i])); Tip("La marca muestra dónde va esa bocina."); return; }
+        for (int i = 0; i < 2; i++) if (speakers[i].Harmonic != challenge.TargetH[i]) { picker.Select(speakers[i]); Tip("Las posiciones ya están. Prueba otro tono en esta bocina."); return; }
+        if (challenge.CanPhase) for (int i = 0; i < 2; i++) if (speakers[i].PhaseStep != challenge.TargetPh[i]) { picker.Select(speakers[i]); Tip("Posiciones y tonos ya están. Falta el desfase de esta bocina."); return; }
+        Tip("Ya está todo en su lugar. Suelta la bocina y espera a que se llene el medidor.");
     }
 
     void Retry()
     {
         if (solved) return;
         foreach (SpeakerController s in speakers) { s.ResetState(); s.HideHint(); }
-        Select(null);
+        picker.Select(null);
         tracker.StartAttempt();
         clock = 0.0;
-        hintText.text = "";
-        UpdateInfo();
+        RefreshInfo();
     }
 
+    int earned;
     void Win()
     {
         solved = true;
-#if UNITY_ANDROID && !UNITY_EDITOR
-        Handheld.Vibrate(); // un toque en la mano al ganar
-#endif
-        Select(null);
-        foreach (SpeakerController s in speakers) s.HideHint();
-        float time = tracker.AttemptTime;
-        bool fast = time <= 90f;
-        bool master = tracker.Adjustments <= challenge.Par + 2 && hints == 0;
+        picker.Select(null);
+        foreach (SpeakerController s in speakers) { s.HideHint(); Fx.I.Burst(s.Position, UIKit.Amber, 14, 4f, 0.3f, true); }
+        field.Hit(Vector2.zero, 0.8f);
+        Haptics.Win();
+        if (Sfx.I != null) Sfx.I.Play("ganar", 0.8f);
+        bool first = daily && !SaveSystem.DailyDoneToday();
+        earned = first ? Rewards.Daily : Rewards.Challenge;
         SaveSystem.Data.challengesSolved++;
-        Skill sk = Skill.Espacial | Skill.Planeacion;
-        if (challenge.CanTune) sk |= Skill.Flexibilidad;
-        SaveSystem.AddPoints(sk, 1);
+        SaveSystem.Data.sparks += earned;
+        SaveSystem.AddPoints(Skill.Espacial | Skill.Planeacion | (challenge.CanTune ? Skill.Flexibilidad : Skill.None), 1);
         if (daily) SaveSystem.RecordDaily();
         SaveSystem.Save();
-        FxBurst.Spawn(Vector2.zero, UIKit.Yellow, 24, 5f);
+    }
 
-        RectTransform root = UIKit.Stretch(UIKit.Node(ui, "Ganaste"));
-        winPanel = root.gameObject;
-        Image p = UIKit.PanelBox(root, "Panel", new Vector2(0.5f, 0.5f), new Vector2(0f, -40f), new Vector2(900f, 520f));
-        UIKit.Label(p.transform, daily ? "¡Reto del día resuelto!" : "¡Copiaste la onda!", 50, UIKit.Bone, TextAnchor.MiddleCenter,
-                    new Vector2(0.5f, 1f), new Vector2(0f, -60f), new Vector2(850f, 70f));
-        string[] names = { "Resuelto", "Rápido", "Plan maestro" };
-        bool[] got = { true, fast, master };
-        for (int i = 0; i < 3; i++)
-        {
-            Image img = UIKit.Image(p.transform, names[i], Res.Sprite(got[i] ? "UI/ui_sello_on" : "UI/ui_sello_off"), Color.white);
-            UIKit.Place(img.rectTransform, new Vector2(0.5f, 1f), new Vector2(-240f + i * 240f, -180f), new Vector2(130f, 130f));
-            UIKit.Label(p.transform, names[i], 26, got[i] ? UIKit.Yellow : UIKit.Muted, TextAnchor.MiddleCenter,
-                        new Vector2(0.5f, 1f), new Vector2(-240f + i * 240f, -270f), new Vector2(230f, 36f));
-            RectTransform rt = img.rectTransform;
-            UiTween.Run(img.gameObject, 0.45f, k => rt.localScale = Vector3.one * UiTween.Back(k), null, 0.2f + i * 0.3f);
-        }
-        string stats = "Tiempo " + UIKit.Seconds(time) + "  ·  ajustes " + tracker.Adjustments + " (meta " + challenge.Par + ")";
-        if (daily) stats += "\nRacha de " + SaveSystem.CurrentStreak() + (SaveSystem.CurrentStreak() == 1 ? " día" : " días") + ". Mañana hay otro.";
-        UIKit.Label(p.transform, stats, 28, UIKit.Bone, TextAnchor.MiddleCenter, new Vector2(0.5f, 0f), new Vector2(0f, 170f), new Vector2(850f, 90f));
+    void ShowWin()
+    {
+        bool fast = tracker.AttemptTime <= 90f, master = tracker.Adjustments <= challenge.Par + 2 && hints == 0;
+        string line = UIKit.Seconds(tracker.AttemptTime) + "   ·   " + tracker.Adjustments + " ajustes (meta " + challenge.Par + ")";
+        if (daily) { int n = SaveSystem.CurrentStreak(); line += "\nRacha de " + n + (n == 1 ? " día" : " días") + ". Mañana hay otro."; }
         ChallengeDifficulty d = challenge.Difficulty;
-        UIKit.BoxButton(p.transform, "Otro reto", 32, () => app.PlayChallenge(false, d), new Vector2(0.5f, 0f), new Vector2(-170f, 70f), new Vector2(280f, 70f));
-        UIKit.BoxButton(p.transform, "Menú", 32, () => app.ShowMenu(), new Vector2(0.5f, 0f), new Vector2(170f, 70f), new Vector2(280f, 70f));
+        app.ShowResult(ui, daily ? "¡Reto del día resuelto!" : "¡Copiaste la onda!", new[] { "Resuelto", "Rápido", "Plan maestro" }, new[] { true, fast, master }, line, earned,
+                       daily ? "Reto libre" : "Otro reto", () => app.PlayChallenge(false, d), () => app.ShowModes());
     }
 }

@@ -23,6 +23,9 @@ namespace Nodo.Core
         readonly float[] tc = new float[MaxEmitters];
         readonly float[] ts = new float[MaxEmitters];
 
+        // Volumen general de 0 a 1. El jefe final lo usa para dar un respiro entre etapa y etapa.
+        public float Gain = 1f;
+
         int count;
         float invNorm = 1f;
         bool normDirty = true;
@@ -96,9 +99,14 @@ namespace Nodo.Core
                 sr += e.Amplitude * MathF.Cos(a);
                 si += e.Amplitude * MathF.Sin(a);
             }
-            float v = MathF.Sqrt(sr * sr + si * si) * invNorm;
+            float v = MathF.Sqrt(sr * sr + si * si) * invNorm * Gain;
             return v > 1f ? 1f : v;
         }
+
+        public EmitterState EmitterAt(int slot) { return emitters[slot]; }
+
+        // Uno entre la suma de volúmenes. Lo necesita el dibujo del campo, que hace la misma cuenta en la tarjeta gráfica.
+        public float InvNorm { get { if (normDirty) UpdateNorm(); return invNorm; } }
 
         public FieldBand Classify(float e)
         {
@@ -161,17 +169,19 @@ namespace Nodo.Core
                     sr += r * tc[s] - m * ts[s];
                     si += r * ts[s] + m * tc[s];
                 }
-                float v = MathF.Sqrt(sr * sr + si * si) * invNorm;
+                float v = MathF.Sqrt(sr * sr + si * si) * invNorm * Gain;
                 Envelope[n] = v > 1f ? 1f : v;
                 Wave[n] = sr * invNorm;
             }
         }
 
-        // Cuántas celdas están en silencio o casi silencio, de 0 a 1. Sirve para el nivel 8.
+        // Cuántas celdas están en silencio o casi silencio, de 0 a 1. Sirve para callar a los motores.
+        // No toma en cuenta Gain: bajar el volumen general no es resolver.
         public float SilentRatio()
         {
             int n = 0;
-            for (int i = 0; i < Envelope.Length; i++) if (Envelope[i] < Settings.EdgeMax) n++;
+            float max = Settings.EdgeMax * Math.Max(Gain, 0.001f);
+            for (int i = 0; i < Envelope.Length; i++) if (Envelope[i] < max) n++;
             return (float)n / Envelope.Length;
         }
 

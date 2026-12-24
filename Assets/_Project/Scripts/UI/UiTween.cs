@@ -18,7 +18,7 @@ public class UiTween : MonoBehaviour
         tw.step = step;
         tw.done = done;
         tw.delay = delay;
-        step(0f);
+        if (step != null) step(0f);
         return tw;
     }
 

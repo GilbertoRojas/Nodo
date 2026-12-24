@@ -12,6 +12,7 @@ public class NodoSynth : MonoBehaviour
     readonly float[] ampNow = new float[Max];
     readonly double[] phase = new double[Max];
     volatile float master;
+    volatile float volume = 0.8f;   // el de efectos, de las opciones
     volatile int count;
     volatile float alarmAmp;
     volatile float alarmFreq = 400f;
@@ -23,6 +24,7 @@ public class NodoSynth : MonoBehaviour
 
     public void SetCount(int n) { count = Mathf.Clamp(n, 0, Max); }
     public void SetMaster(float m) { master = Mathf.Clamp01(m); }
+    public void SetVolume(float v) { volume = Mathf.Clamp01(v); }
     public void SetAlarm(float hz, float a) { alarmFreq = hz; alarmAmp = Mathf.Clamp01(a); }
 
     public void SetVoice(int i, float hz, float a)
@@ -42,8 +44,8 @@ public class NodoSynth : MonoBehaviour
     void OnAudioFilterRead(float[] data, int channels)
     {
         int n = count;
-        float m = master;
-        float al = alarmAmp;
+        float m = master * volume;
+        float al = alarmAmp * volume;
         float alf = alarmFreq;
         if (n == 0 && masterNow < 0.0005f && alarmNow < 0.0005f && m <= 0.0005f && al <= 0.0005f) return;
         const double TwoPi = 2.0 * System.Math.PI;
